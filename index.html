@@ -1,0 +1,1662 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Visual creator</title>
+<meta name="claude:search" content="A full-screen music visualizer that reacts live to the microphone, a music file or a built-in demo beat. Sixteen scenes such as a tunnel, aurora, lava, kaleidoscope, fireworks and classic bars rotate and blend by themselves, with colour palettes, motion, mirror and message settings, oldschool computer styles, a New Year countdown, saved looks, shortcuts and a super random mode. Similar to Windows Media Player visualizations or MilkDrop.">
+<meta name="theme-color" content="#050607">
+<style>
+:root { color-scheme: dark; --ink: #fff6ec; --soft: #fff6ecb8; --panel: #101214f2; --line: #ffffff1c; --a: #ff6b57; --b: #ffc06a; --c: #35c9b8 }
+* { box-sizing: border-box; min-width: 0 }
+[hidden] { display: none !important }
+html, body { height: 100%; margin: 0; background: #050607; color: var(--ink); overflow: hidden }
+/* System fonts only, so nothing has to be downloaded when offline. */
+body { font: 16px/1.5 "Avenir Next", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; -webkit-tap-highlight-color: transparent }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none }
+
+button, input, select { font: inherit; color: inherit }
+button { font-weight: 600; min-height: 46px; padding: 0 18px; border: 0; border-radius: 14px; background: #ffffff1c; cursor: pointer; white-space: nowrap; transition: background .2s, transform .15s }
+button:hover { background: #ffffff30 }
+button:active { transform: scale(.97) }
+:focus-visible { outline: 3px solid var(--b); outline-offset: 2px }
+button.main { background: var(--ink); color: #14100d }
+button.main:hover { background: #fff }
+button.icon { width: 46px; padding: 0; display: grid; place-items: center; flex: none }
+svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+
+/* Start screen */
+#start { position: fixed; inset: auto 0 0; display: grid; gap: 18px; justify-items: start;
+  padding: 120px max(6vw, 20px, env(safe-area-inset-right)) max(6vh, 28px, env(safe-area-inset-bottom)) max(6vw, 20px, env(safe-area-inset-left));
+  background: linear-gradient(transparent, #050607e6 55%) }
+h1 { margin: 0; font-size: clamp(36px, 6vw, 60px); font-weight: 600; line-height: 1.02; letter-spacing: -.03em }
+p { margin: 0; max-width: 48ch; color: var(--soft) }
+.row { display: flex; flex-wrap: wrap; gap: 10px }
+#note { color: var(--b) }
+#note:empty { display: none }
+
+/* Bottom bar */
+#bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 10px; transition: opacity .5s;
+  padding: 40px max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)) }
+#bar button { background: #14171aCC }
+#bar button:hover { background: #2b2f34 }
+#now { width: 9.5em; text-align: center; font-weight: 600; text-shadow: 0 1px 8px #000 }
+#bar .gap { flex: 1 }
+#bar [aria-pressed=true] { color: var(--b) }
+.meters { display: flex; gap: 10px; font-size: 13px }
+.meters div { display: grid; gap: 4px; justify-items: center; width: 44px }
+.meters i { display: block; width: 6px; height: 40px; border-radius: 3px; background: #ffffff26; overflow: hidden }
+.meters b { display: block; height: 100%; border-radius: 3px; background: var(--k); transform: scaleY(0); transform-origin: bottom }
+.quiet { cursor: none }
+.quiet #bar { opacity: 0; pointer-events: none }
+.quiet #bar:focus-within { opacity: 1; pointer-events: auto }
+#toast { position: fixed; left: 50%; top: max(28px, env(safe-area-inset-top)); transform: translateX(-50%); max-width: 90vw; padding: 9px 18px; border-radius: 14px;
+  background: #101214d9; font-weight: 600; opacity: 0; transition: opacity .4s; pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#toast.on { opacity: 1 }
+
+/* Settings */
+#panel { position: fixed; top: 14px; right: 14px; bottom: 14px; width: 420px; display: flex; flex-direction: column; background: var(--panel);
+  border-radius: 22px; overflow: hidden; box-shadow: 0 20px 60px #0009 }
+#panel header { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 8px 22px }
+h2 { margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -.01em }
+#tabs { display: flex; overflow-x: auto; padding: 0 14px; gap: 2px; border-bottom: 1px solid var(--line); scrollbar-width: none; flex: none }
+#tabs button { background: none; padding: 0 9px; min-height: 44px; border-radius: 0; color: var(--soft); font-size: 15px; flex: 1 0 auto }
+#tabs button[aria-selected=true] { color: var(--ink); box-shadow: inset 0 -2px var(--b) }
+#tabs button:focus-visible { outline-offset: -3px }
+#body { overflow-y: auto; padding: 18px 22px 26px; flex: 1; overscroll-behavior: contain }
+.tab { display: grid; gap: 20px }
+h3 { margin: 0; font-size: 16px; font-weight: 600 }
+.hint { font-size: 14px; color: var(--soft) }
+.scenes { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 12px }
+.scene { position: relative }
+.scene > button { display: block; width: 100%; padding: 0; background: none; text-align: left; font-size: 14px; border-radius: 12px; min-height: 0 }
+.scene canvas { display: block; width: 100%; aspect-ratio: 8/5; border-radius: 12px; background: #000; margin-bottom: 5px }
+.scene > button[aria-pressed=true] canvas { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--b) }
+.scene label { position: absolute; top: 0; right: 0; width: 44px; height: 44px; display: grid; place-items: center; cursor: pointer }
+input[type=checkbox] { appearance: none; width: 24px; height: 24px; margin: 0; border-radius: 8px; background: #0b0d0fc0; border: 1.5px solid #ffffff70; cursor: pointer; flex: none }
+input[type=checkbox]:checked { border-color: var(--b); background: var(--b) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23201408' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E") center/20px no-repeat }
+.pals { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.pals button { padding: 8px; text-align: left; font-size: 14px }
+.pals i { display: block; height: 30px; border-radius: 8px; margin-bottom: 6px }
+.pals button[aria-pressed=true] { box-shadow: 0 0 0 2px var(--b) }
+.slide { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px }
+.slide output { color: var(--soft); font-variant-numeric: tabular-nums; font-size: 15px }
+input[type=range] { grid-column: 1/-1; appearance: none; width: 100%; height: 30px; margin: 0; background: none; cursor: pointer }
+input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--b) var(--at), #ffffff26 var(--at)) }
+input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--b) var(--at), #ffffff26 var(--at)) }
+input[type=range]::-webkit-slider-thumb { appearance: none; width: 22px; height: 22px; margin-top: -8px; border-radius: 50%; background: var(--ink); box-shadow: 0 1px 6px #0009 }
+input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border: 0; border-radius: 50%; background: var(--ink) }
+.check { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 36px; cursor: pointer }
+.seg { display: flex; background: #ffffff12; border-radius: 14px; padding: 3px }
+.seg button { flex: 1; padding: 0 4px; min-height: 40px; border-radius: 11px; background: none; font-size: 15px }
+.seg button[aria-pressed=true] { background: var(--ink); color: #14100d }
+.field { display: grid; gap: 8px }
+input[type=text], select { width: 100%; min-height: 46px; padding: 0 14px; border-radius: 14px; border: 1px solid var(--line); background: #ffffff10 }
+select option { background: #15181b }
+input[type=color] { width: 100%; height: 46px; padding: 0; border: 0; border-radius: 12px; background: none; cursor: pointer }
+input::-webkit-color-swatch { border: 0; border-radius: 12px } input::-webkit-color-swatch-wrapper { padding: 0 }
+.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px }
+.saved { display: flex; gap: 8px } .saved button:first-child { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; font-size: 15px } dt { font-weight: 600 } dd { margin: 0; color: var(--soft) }
+@media (max-width: 760px) {
+  #panel { left: 0; right: 0; top: auto; bottom: 0; width: auto; height: 58%; border-radius: 22px 22px 0 0; padding-bottom: env(safe-area-inset-bottom) }
+  #bar .meters { display: none }
+  #bar { flex-wrap: wrap; justify-content: center; gap: 8px }
+  #bar { gap: 6px; padding-inline: 12px }
+  #bar button { padding: 0 10px }
+  #tabs { padding: 0 8px }
+  #tabs button { padding: 0 5px; font-size: 14px }
+  #bar .gap { flex: 0 0 100%; height: 0 }
+}
+
+/* Control screen: the beamer window is open, so the laptop shows a preview with the settings beside it. */
+.split #view { inset: 20px auto auto 20px; width: calc(100% - 474px); height: calc(100% - 122px); object-fit: contain; object-position: center }
+.split #bar { right: 440px; padding-top: 0 }
+.split :is(.meters, #open, #full, #close), body:not(.split) #dark { display: none }
+.split #toast { left: calc(50% - 220px) }
+@media (max-width: 900px) {
+  .split #view { width: calc(100% - 40px); height: calc(42% - 90px) }
+  .split #panel { left: 0; right: 0; top: auto; bottom: 0; width: auto; height: 58% }
+  .split #bar { right: 0; bottom: 58%; padding-bottom: 12px; flex-wrap: nowrap } .split #bar .gap { flex: 1 } .split #toast { left: 50% }
+}
+
+/* Oldschool menus: grey plastic, hard bevels, blue title bar. Switched on together with an oldschool picture. */
+.retro { --ink: #000; --soft: #222; --panel: #c0c0c0; --line: #808080; --b: #000080;
+  --up: inset -1px -1px #000, inset 1px 1px #fff, inset -2px -2px #808080, inset 2px 2px #dfdfdf;
+  --in: inset -1px -1px #fff, inset 1px 1px #808080, inset -2px -2px #dfdfdf, inset 2px 2px #000;
+  font-family: "MS Sans Serif", Tahoma, Geneva, Verdana, sans-serif }
+.retro :is(#bar, #panel) :is(button, .pals i, .scene canvas, .seg, input, select), .retro #panel, .retro #toast { border-radius: 0 }
+.retro :is(#bar, #panel) button, .retro #bar button:hover { background: #c0c0c0; color: #000; box-shadow: var(--up); font-weight: 400; transition: none }
+.retro :is(#bar, #panel) button:active, .retro :is(#bar, #panel) button[aria-pressed=true] { box-shadow: var(--in); background: #d8d8d8; transform: none; color: #000 }
+.retro #panel { box-shadow: var(--up); padding: 4px }
+.retro #panel header { background: #000080; color: #fff; padding: 4px 4px 4px 10px }
+.retro h2 { font-size: 17px; font-weight: 700; letter-spacing: 0 } .retro h3 { font-weight: 700 }
+.retro #close { width: 44px; min-height: 38px }
+.retro #tabs { padding-top: 8px; border-bottom: 1px solid #fff }
+.retro #tabs button[aria-selected=true] { font-weight: 700; box-shadow: inset 1px 1px #fff, inset -1px 0 #000 }
+.retro #tabs button[aria-selected=false] { background: #b0b0b0 }
+.retro #panel .scene > button { background: none; box-shadow: none; padding: 0 }
+.retro .scene > button[aria-pressed=true] canvas { box-shadow: 0 0 0 3px #000080 }
+.retro #panel .pals button[aria-pressed=true], .retro #panel .seg button[aria-pressed=true] { background: #000080; color: #fff }
+.retro input[type=checkbox] { background-color: #fff; border: 0; box-shadow: var(--in) }
+.retro input[type=checkbox]:checked { background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='4'%3E%3Cpath d='M6 11l4 5 8-10'/%3E%3C/svg%3E") center/20px no-repeat }
+.retro input:is([type=text]), .retro select { background: #fff; color: #000; border: 0; box-shadow: var(--in) } .retro select option { background: #fff }
+.retro input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 0; background: #808080; box-shadow: var(--in) }
+.retro input[type=range]::-moz-range-track { height: 4px; border-radius: 0; background: #808080 }
+.retro input[type=range]::-webkit-slider-thumb { width: 14px; height: 26px; margin-top: -11px; border-radius: 0; background: #c0c0c0; box-shadow: var(--up) }
+.retro input[type=range]::-moz-range-thumb { width: 14px; height: 26px; border-radius: 0; background: #c0c0c0; box-shadow: var(--up) }
+.retro :is(#now, .meters) { color: #fff } .retro .meters { --b: #ffc06a } .retro .meters i, .retro .meters b { border-radius: 0 }
+.retro #toast { background: #c0c0c0; box-shadow: var(--up); font-weight: 400 }
+.retro #start { --ink: #fff6ec; --soft: #fff6ecb8; color: var(--ink) }
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="Music visualization"></canvas>
+<div id="toast" role="status"></div>
+
+<section id="start">
+  <h1>Visual creator</h1>
+  <p>Pick a sound and the picture moves with it. Everything stays on your device and nothing is recorded.</p>
+  <div class="row">
+    <button id="mic" class="main">Use microphone</button>
+    <button id="computer">Computer sound</button>
+    <button id="pick">Play music files</button>
+    <button id="demo">Play demo beat</button>
+  </div>
+  <input id="files" type="file" accept="audio/*" multiple hidden>
+  <p id="note" role="status"></p>
+</section>
+
+<nav id="bar" hidden>
+  <button class="icon" id="prev" aria-label="Previous scene"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <div id="now"></div>
+  <button class="icon" id="next" aria-label="Next scene"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+  <button class="icon" id="chaos" aria-label="Super random"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01" stroke-width="2.6"/></svg></button>
+  <div class="gap"></div>
+  <div class="meters" aria-hidden="true">
+    <div style="--k:var(--a)"><i><b id="mBass"></b></i>Bass</div>
+    <div style="--k:var(--b)"><i><b id="mMid"></b></i>Mids</div>
+    <div style="--k:var(--c)"><i><b id="mTreble"></b></i>Treble</div>
+  </div>
+  <button class="icon" id="auto" aria-label="Rotate scenes automatically"><svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 14-4l2 2M20 4v5h-5M20 13a8 8 0 0 1-14 4l-2-2M4 20v-5h5"/></svg></button>
+  <button id="surprise">Surprise me</button>
+  <button class="icon" id="open" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
+  <button class="icon" id="dark" aria-label="Fade the beamer to black"><svg viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></svg></button>
+  <button id="beamer">Beamer window</button>
+  <button class="icon" id="full" aria-label="Full screen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+  <button class="icon" id="stop" aria-label="Stop"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+</nav>
+
+<aside id="panel" hidden aria-label="Settings">
+  <header><h2>Settings</h2><button class="icon" id="close" aria-label="Close settings"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div id="tabs" role="tablist"></div>
+  <div id="body"></div>
+</aside>
+
+<script>
+/* ═════════════ SCENES ═════════════
+   Each scene is a tiny program that the graphics chip runs once per pixel. It gets the pixel's
+   position q (centre = 0,0; the short side of the screen runs from -.5 to .5) and returns a colour.
+
+   Everything a scene can use:
+     bass mid treble   loudness of each group, 0 to 1        level   the three averaged
+     pulse             jumps to 1 on a beat, then fades      beats   counts the beats
+     time              seconds, following the speed slider   ride    distance travelled, faster with bass
+     spec(f)           loudness now at pitch f (0 low, 1 high)     peak(f)  its falling peak
+     hist(f, age)      the same, but in the past (age 0 = now, 1 = about 3 seconds ago)
+     wav(x)            the raw sound wave, -1 to 1
+     pal(t)            a colour from the current palette
+     old(p)            the previous frame at position p, slightly faded: this makes trails
+
+   To add your own scene, copy a block, give it a new id and change the numbers. */
+const SCENES = [
+{ id: 'halo', name: 'Halo', glsl: `
+vec3 scene(vec2 q) {
+  float r = length(q), a = atan(q.y, q.x) + time * .12;
+  float turn = (.0025 * sin(time * .21) + .010 * mid * sin(r * 5. - time * .5)) * step60;
+  vec2 from = rot(turn) * q * (1. - (.005 + .020 * bass) * step60);
+  from += (.0007 + .0016 * mid) * step60 * vec2(sin(q.y * 9. + time * .7), cos(q.x * 8. - time * .6));
+  vec3 c = old(from);
+  float along = abs(atan(sin(a), cos(a))) / PI;          // mirrored, so both ends of the wave meet
+  float radius = .20 + .055 * bass + .018 * sin(time * .4) + wav(along) * .075 + .075;
+  radius -= .075;
+  float d = abs(r - radius), thin = .0022 + .002 * bass, g = thin / (d + thin);
+  c += pal(along * .55) * (g * g * .55 + exp(-d * 60.) * .06) * step60 * (.45 + .55 * bass + .3 * mid);
+  c += pal(.35) * exp(-abs(r - .24 - (1. - pulse) * .5) * 90.) * pulse * pulse * .16 * step60;
+  vec2 cell = floor(q * 95.);
+  float lucky = smoothstep(.9975 - .008 * treble, 1., hash(cell + seed)) * smoothstep(.34, 0., abs(r - radius - .12));
+  return c + mix(vec3(1.), pal(along + .5), .4) * lucky * treble * smoothstep(.45, .1, length(fract(q * 95.) - .5)) * 1.6;
+}` },
+{ id: 'tunnel', name: 'Wormhole', glsl: `
+vec3 scene(vec2 q) {
+  q += .09 * vec2(sin(time * .5), cos(time * .37));
+  float r = length(q) + 1e-4, a = atan(q.y, q.x) / TAU;
+  float z = .24 / r + ride * .9;                          // 1/r turns flat rings into depth
+  a += .12 * sin(z * .35 + time * .1) + time * .015;
+  vec2 g = vec2(a * 20., z * 3.), id = floor(g), f = fract(g);
+  id.x = mod(id.x, 20.);
+  float s = spec(abs(id.x - 10.) / 10.);
+  float lit = smoothstep(0., .35, s * 1.5 - hash(id) * .7);
+  vec2 e = min(f, 1. - f);
+  float tile = smoothstep(.05, .16, min(e.x, e.y)), seam = smoothstep(.07, 0., min(e.x, e.y));
+  vec3 c = pal(z * .035 + hash(id + 7.) * .18) * (tile * (.08 + lit * 1.3) + seam * (.16 + .35 * pulse));
+  c *= smoothstep(.015, .30, r) * (1.15 - .4 * r);
+  c += pal(z * .035 + .4) * exp(-r * 16.) * (.25 + bass * .8);
+  return soften(c, q);
+}` },
+{ id: 'ink', name: 'Ink', glsl: `
+vec3 scene(vec2 q) {
+  vec2 p = q * 2.3; float t = time * .12;
+  vec2 w = vec2(fbm(p + t), fbm(p + vec2(5.2, 1.3) - t));   // noise that bends noise: looks like fluid
+  vec2 v = vec2(fbm(p + 3. * w + vec2(1.7, 9.2) + ride * .12), fbm(p + 3. * w + vec2(8.3, 2.8) - t));
+  float f = fbm(p + (2.4 + .9 * bass) * v);
+  vec3 c = pal(f * .9 + v.x * .5) * pow(f * 1.65, 3.) * (.55 + .7 * bass);
+  c += pal(v.y + .3) * pow(1. - abs(v.y * 2. - 1.), 14.) * (.12 + .8 * mid);
+  c += pal(.7) * pow(1. - abs(w.x * 2. - 1.), 26.) * treble * .5;
+  return soften(c, q);
+}` },
+{ id: 'mandala', name: 'Mandala', glsl: `
+vec3 scene(vec2 q) {
+  float r = length(q), a = atan(q.y, q.x) + time * .06, seg = TAU / 10.;
+  a = abs(mod(a, seg) - seg * .5);
+  vec2 p = vec2(cos(a), sin(a)) * r * (2.5 - .35 * bass);
+  float s = 1.; vec3 c = vec3(0.);
+  for (int i = 0; i < 6; i++) {                            // fold, turn, enlarge, repeat
+    float n = float(i);
+    p = abs(p) - vec2(.30 + .06 * sin(time * .21), .13 + .05 * mid);
+    p = rot(.62 + .22 * sin(time * .11)) * p * 1.36; s *= 1.36;
+    float d = abs(sin(length(p) * 2.6 - ride * .8 + n)) / s;
+    c += pal(n * .12 + r * .7) * .011 / (d + .008) * (.45 + spec(n / 6.) * 1.5);
+  }
+  return soften(c * smoothstep(1.15, .15, r), q);
+}` },
+{ id: 'ridges', name: 'Ridges', glsl: `
+vec3 scene(vec2 q) {
+  vec3 c = vec3(0.);
+  for (int i = 0; i < 30; i++) {                           // front to back: near hills hide far ones
+    float n = float(i) / 30., wide = mix(1.15, .62, n);
+    float x = abs(q.x) / (hw * wide);
+    float hill = pow(max(0., 1. - x), 1.3) * smoothstep(1., .75, x);
+    float h = hist(x * .85, n) * hill * mix(.34, .16, n) + noise(vec2(q.x * 22. + n * 90., n * 40.)) * .012 * hill;
+    float d = q.y - (mix(-.46, .20, pow(n, .72)) + h), px = 1.6 / min(size.x, size.y);
+    float edge = smoothstep(1.02, .9, x);
+    c += pal(n * .6) * (smoothstep(px * 1.6, 0., abs(d)) + exp(-abs(d) * 130.) * .22) * edge * mix(1., .35, n) * (.55 + .45 * level + h * 4.);
+    if (d < 0. && x < 1.) break;
+  }
+  return soften(c, q);
+}` },
+{ id: 'bars', name: 'Classic bars', glsl: `
+vec3 scene(vec2 q) {
+  float n = floor(mix(20., 56., smoothstep(.4, 1., hw))), px = 1. / min(size.x, size.y);
+  float col = max(2., floor(size.x * .92 / n)) * px;       // whole pixels per bar and per light: crisp on a beamer
+  float x = q.x / (col * n) + .5;
+  if (x < 0. || x > 1.) return vec3(0.);
+  float id = floor(x * n), f = (id + .5) / n, inside = abs(fract(x * n) - .5);
+  float base = -.20, y = q.y - base, up = 1.;
+  if (y < 0.) { y = -y * 1.7; up = .22 * smoothstep(.45, 0., y); }       // reflection on the floor
+  float unit = max(3., floor(.0165 / px + .5)) * px, row = floor(y / unit), led = abs(fract(y / unit) - .5);
+  float shape = smoothstep(.42, .36, inside) * smoothstep(.40, .30, led);
+  float h = .02 + spec(f) * .56, top = .02 + peak(f) * .56;
+  vec3 c = pal(row * unit * 1.1 + f * .25) * shape * (step(row * unit, h) * .95 + .035 * step(y, .58));
+  c += vec3(1.) * shape * step(abs(row - floor(top / unit)), .1) * .9;
+  return soften(c * up, q);
+}` },
+{ id: 'stars', name: 'Hyperspace', glsl: `
+vec3 scene(vec2 q) {
+  vec2 eye = .06 * vec2(sin(time * .23), cos(time * .31)); q -= eye;
+  vec3 c = old(rot(.0015 * step60 * sin(time * .1)) * q * (1. - (.012 + .035 * bass) * step60) + eye);
+  for (int i = 0; i < 7; i++) {
+    float n = float(i), z = fract(n / 7. + ride * .16), far = mix(16., .7, z);
+    vec2 p = rot(n * 1.7) * q * far + n * 31.7 + floor(n / 7. + ride * .16) * 13.1, id = floor(p);
+    vec2 star = vec2(hash(id), hash(id + 9.)) * .7 + .15;
+    float d = length(fract(p) - star) / far;
+    float on = step(.62, hash(id + 3.));
+    c += mix(vec3(1.), pal(hash(id + 5.)), .65) * on * smoothstep(.0065 * (z + .35), 0., d) * 1.6 * z * smoothstep(1., .85, z) * (.6 + treble) * step60;
+  }
+  return c + pal(0.) * exp(-length(q) * 9.) * .02 * bass * step60;
+}` },
+{ id: 'lava', name: 'Lava', glsl: `
+vec3 scene(vec2 q) {
+  float f = 0.; vec2 slope = vec2(0.); vec3 tint = vec3(0.);
+  for (int i = 0; i < 9; i++) {                            // every blob adds to one shared field
+    float n = float(i);
+    vec2 at = vec2(sin(time * (.17 + .031 * n) + n * 2.4) * min(hw * .8, .75), sin(time * (.23 - .013 * n) + n * 1.3) * min(hh * .75, .6));
+    float size = .075 + .03 * hash(vec2(n)) + .095 * spec(fract(n * .37));
+    vec2 d = q - at; float k = size * size / (dot(d, d) + .0006);
+    f += k; slope += d * k; tint += pal(n * .11) * k;
+  }
+  tint /= f + .001;
+  vec3 nrm = normalize(vec3(slope / (f + .001) * 8., .75));
+  float body = smoothstep(.95, 1.03, f);
+  float light = max(0., dot(nrm, normalize(vec3(-.5, .7, .6))));
+  vec3 c = tint * body * (.16 + .75 * light) + vec3(1.) * body * pow(light, 22.) * .55;
+  c += tint * smoothstep(1.7, .98, f) * body * .45 + tint * (1. - body) * f * f * .22;
+  return soften(c, q);
+}` },
+{ id: 'spiro', name: 'Spirograph', glsl: `
+vec3 scene(vec2 q) {
+  vec3 c = old(rot(.004 * step60) * q * (1. - (.003 + .010 * bass) * step60));
+  float k = 2.2 + 1.8 * sin(time * .07), best = 1e3, hit = 0.;
+  vec2 a = vec2(0.);
+  for (int i = 0; i < 44; i++) {                           // a pen drawing 43 short lines per frame
+    float n = float(i), t = time * 2.2 + n * .15;
+    float r = .12 + .27 * abs(cos(t * k * .5)) + .06 * wav(n / 44.) + .06 * bass;
+    vec2 b = r * vec2(cos(t), sin(t));
+    if (i > 0) { vec2 pa = q - a, ba = b - a; float d = length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.)); if (d < best) { best = d; hit = n / 44.; } }
+    a = b;
+  }
+  float g = .002 / (best + .002);
+  return c + pal(hit * .4 + length(q)) * (g * g * .75 + .02 * exp(-best * 40.)) * (.45 + level) * step60;
+}` },
+{ id: 'aurora', name: 'Aurora', glsl: `
+vec3 scene(vec2 q) {
+  float shore = -.24, dim = 1.; vec2 p = q;
+  if (p.y < shore) {                                       // the lake mirrors the sky
+    float depth = shore - p.y; dim = .5 * smoothstep(.5, 0., depth);
+    p.y = shore + depth * 1.3; p.x += sin(depth * 90. - time * 1.5) * .010 * (.3 + depth * 4.) ;
+  }
+  vec2 g = p * 60.; vec2 id = floor(g);
+  vec3 c = vec3(.8) * step(.975, hash(id)) * smoothstep(.16, 0., length(fract(g) - .5)) * (.35 + .5 * sin(time * 2. + hash(id + 2.) * 40.) * treble);
+  for (int i = 0; i < 4; i++) {
+    float n = float(i), x = p.x * (1. + .22 * n) + n * 3.1;
+    float fold = noise(vec2(x * 1.5 + time * .10, n * 7. + time * .06)) - .5;
+    float y = p.y - (-.10 + .09 * n + fold * .34);
+    float ray = .3 + .7 * noise(vec2((x + fold * .9) * 20., time * .35 + n * 9.));
+    float tall = .10 + .20 * spec(fract(abs(p.x) * .7 + n * .21)) + .08 * bass;
+    c += pal(n * .14 + max(y, 0.) * .9) * ray * smoothstep(-.035, .015, y) * exp(-max(y, 0.) / tall) * (.30 + .5 * level) * (1. - n * .14);
+  }
+  float land = shore + .012 + .055 * noise(vec2(p.x * 4., 3.)) + .015 * noise(vec2(p.x * 19., 8.));
+  if (p.y < land) c = vec3(0.);
+  return soften(c * dim, q);
+}` },
+{ id: 'record', name: 'Record', glsl: `
+vec3 scene(vec2 q) {
+  float r = length(q), a = atan(q.y, q.x) - time * .55;
+  float x = abs(atan(sin(a), cos(a))) / PI, age = (r - .13) / .33;   // the grooves store the last 3 seconds
+  vec3 c = vec3(0.);
+  if (age > 0. && age < 1.) {
+    float s = hist(x, age), groove = .55 + .45 * sin(r * 900.);
+    c = pal(age * .5 + x * .25) * s * 1.7 * groove * (1. - age * .45);
+    float shine = pow(abs(cos(atan(q.y, q.x) - .8)), 26.);
+    c += vec3(.10) * shine * groove + vec3(.022) * groove;
+  }
+  float label = smoothstep(.122, .119, r);
+  c += label * pal(.1 + .25 * step(0., sin(a))) * (.45 + .5 * bass) * smoothstep(.011, .014, r);
+  c += pal(.5) * exp(-abs(r - .47 - .02 * bass) * 120.) * (.25 + pulse);
+  return soften(c, q);
+}` },
+{ id: 'orb', name: 'Orb', glsl: `
+float shape(vec3 p) {
+  float r = length(p); vec3 n = p / r;
+  float bump = spec(abs(n.y) * .8) * .22 * (.6 + .4 * sin(atan(n.z, n.x) * 8.)) + .035 * sin(n.x * 9. + time) * sin(n.y * 8. - time * 1.3) * sin(n.z * 9.);
+  return (r - .82 - .14 * bass - bump) * .55;
+}
+vec3 scene(vec2 q) {
+  vec3 ro = vec3(0., 0., 3.), rd = normalize(vec3(q * 1.15, -1.));
+  float ca = time * .25; mat2 m = rot(ca), k = rot(.45);
+  ro.yz = k * ro.yz; rd.yz = k * rd.yz; ro.xz = m * ro.xz; rd.xz = m * rd.xz;
+  float t = 1.6, near = 1e3, hit = 0.;
+  for (int i = 0; i < 44; i++) {                           // walk along the line of sight until we touch it
+    float d = shape(ro + rd * t); near = min(near, d);
+    if (d < .003) { hit = 1.; break; }
+    t += d; if (t > 4.6) break;
+  }
+  vec3 c = pal(length(q) * 1.2) * exp(-max(near, 0.) * 11.) * (.18 + .55 * bass);
+  if (hit > .5) {
+    vec3 p = ro + rd * t; vec2 e = vec2(.012, 0.); float d = shape(p);
+    vec3 n = normalize(vec3(shape(p + e.xyy), shape(p + e.yxy), shape(p + e.yyx)) - d);
+    float rim = pow(1. - max(0., dot(n, -rd)), 2.4), lit = max(0., dot(n, normalize(ro + vec3(1.5, 2.5, 0.))));
+    vec3 k = pal(length(p) * 1.1 + p.y * .2);
+    c = k * (.07 + .55 * lit) + pal(length(p) + .35) * rim * (.7 + treble) + vec3(1.) * pow(lit, 40.) * .4;
+  }
+  return soften(c, q);
+}` },
+{ id: 'cells', name: 'Stained glass', glsl: `
+vec3 scene(vec2 q) {
+  vec2 p = q * 5.5 + vec2(ride * .12, time * .05), g = floor(p), f = fract(p);
+  float a = 9., b = 9.; vec2 id = vec2(0.);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 o = vec2(float(x), float(y)), h = vec2(hash(g + o), hash(g + o + 17.));
+    float d = length(o + .5 + .42 * sin(time * .6 + TAU * h) - f);
+    if (d < a) { b = a; a = d; id = g + o; } else if (d < b) b = d;
+  }
+  float s = spec(hash(id + 4.)), lead = smoothstep(.02, .10, b - a);
+  vec3 c = pal(hash(id) * .6) * (.13 + 1.25 * s + .12 * pulse) * (1.1 - a * .75) * lead;
+  return soften(c + pal(hash(id) * .6) * smoothstep(.10, .03, abs(b - a - .12)) * s * .35, q);
+}` },
+{ id: 'fireworks', name: 'Fireworks', glsl: `
+vec3 burst(vec2 q, float n, float age) {
+  vec2 at = vec2((hash(vec2(n, 1.)) - .5) * hw * 1.4, (hash(vec2(n, 2.)) - .3) * hh * .9);
+  vec2 p = q - at; p.y += .16 * age * age;
+  vec3 c = vec3(0.);
+  for (int ring = 0; ring < 3; ring++) {
+    float k = float(ring), count = 22. + 9. * k, a = atan(p.y, p.x) / TAU * count + k * .5, id = floor(a);
+    id = mod(id, count);
+    float speed = (.14 + .11 * k) * (.75 + .5 * hash(vec2(id + k * 40., n))), r = speed * (1. - exp(-3.2 * age)) * 1.5;
+    float ang = (floor(a) + .5 - k * .5) / count * TAU;
+    float d = length(p - r * vec2(cos(ang), sin(ang)));
+    c += pal(n * .23 + k * .12) * .0032 / (d + .0022) * smoothstep(.05, .0, d);
+  }
+  return c * smoothstep(1.5, .1, age);
+}
+vec3 scene(vec2 q) {
+  vec3 c = old(q + vec2(0., .0009) * step60);
+  float age = -log(max(pulse, 1e-4)) / 3.2;                // turn the fading pulse back into seconds
+  c += burst(q, beats, age) * .30 * step60;
+  if (party > .5) c += (burst(q, beats + 211., age) + burst(q, beats + 422., age)) * .30 * step60;   // midnight: three at once
+  float d = q.y + hh - .03 - .16 * spec(abs(q.x) / hw) ;    // glow of the crowd below
+  c += pal(.55 + q.x * .2) * smoothstep(.10, 0., d) * .018 * step60;
+  vec2 g = floor(q * 110.);
+  return c + step(.9992 - .002 * treble, hash(g + seed)) * smoothstep(.5, .1, length(fract(q * 110.) - .5)) * treble * vec3(.8);
+}` },
+{ id: 'silk', name: 'Silk', glsl: `
+vec3 scene(vec2 q) {
+  vec3 c = vec3(0.); float x = q.x / max(hw, .5);
+  for (int i = 0; i < 26; i++) {
+    float n = float(i) / 26.;
+    float y = .17 * sin(x * 2.1 + time * .33 + n * 2.6) + .09 * sin(x * 4.7 - time * .5 + n * 4.);
+    y += (n - .5) * (.20 + .28 * bass) * cos(x * 1.6 + time * .2) + wav(n * .3 + abs(x) * .6) * .06 * mid;
+    float d = abs(q.y - y), w = max(.0011, .9 / min(size.x, size.y)) + .0012 * spec(n);
+    c += pal(n * .5 + x * .15) * (w / (d + w)) * (.24 + .75 * spec(n));
+  }
+  return soften(c * .8, q);
+}` },
+{ id: 'scope', name: 'Oscilloscope', glsl: `
+vec3 scene(vec2 q) {
+  float side = q.y > 0. ? 1. : -1.;
+  vec2 from = q * vec2(1. - .002 * step60, 1.) - vec2(0., side * (.0028 + .007 * bass) * step60);
+  from.x += .0016 * sin(q.y * 14. + time) * step60;
+  vec3 c = abs(q.y) < .004 ? old(q) * .9 : old(from);
+  float x = q.x / hw * .5 + .5, win = smoothstep(0., .12, x) * smoothstep(1., .88, x);
+  float y = wav(x) * .19 * win, slope = (wav(x + .004) - wav(x - .004)) * .19 * win / (.008 * 2. * hw);
+  float d = abs(q.y - y) / sqrt(1. + slope * slope), g = .0022 / (d + .0022);
+  return c + pal(x * .5) * (g * g * .7 + exp(-d * 60.) * .022) * (.5 + .7 * level) * step60;
+}` }
+];
+
+/* ═════════════ COLOURS, STARTING LOOKS AND SLIDERS ═════════════ */
+const PALETTES = {
+  ember:   ['Ember',    '#ff4d38', '#ffa83d', '#14bda8', '#ff7a4a'],
+  ocean:   ['Ocean',    '#0a4bd6', '#12b5e0', '#8df0dc', '#1668ff'],
+  candy:   ['Candy',    '#ff3d8b', '#ffb3d1', '#ffd23f', '#ff6f61'],
+  citrus:  ['Citrus',   '#ffe600', '#7ed321', '#ff8a00', '#ffd447'],
+  polar:   ['Polar',    '#0fd98a', '#19c3d6', '#5a6bff', '#38f0b0'],
+  flame:   ['Flame',    '#d11507', '#ff5a00', '#ffc400', '#ff2e00'],
+  rose:    ['Rose',     '#ff2f55', '#ff9aa2', '#8a1c4a', '#ffd7cf'],
+  jungle:  ['Jungle',   '#0b8f4d', '#b8e04a', '#f2783a', '#12b48b'],
+  fireice: ['Fire and ice', '#ff4a1c', '#ffd9b0', '#7fe3ff', '#0a63ff'],
+  disco:   ['Disco',    '#ff2e63', '#ffd23f', '#08d9d6', '#3a5bff'],
+  gold:    ['Gold',     '#a8690f', '#ffcf5c', '#fff1c4', '#d9912a'],
+  mono:    ['Black and white', '#ffffff', '#8f979e', '#d8dde1', '#5d666e']
+};
+
+const DEFAULTS = {
+  scene: 'halo', palette: 'ember', custom: ['#ff4d38', '#ffa83d', '#14bda8'],
+  chaos: false, pace: 1, auto: true, every: 30, shuffle: true, onBeat: true, drops: true, colours: true, mirrors: false, pool: SCENES.map(s => s.id),
+  speed: 1, trails: .6, spin: 0, mirror: 0, zoom: 1, punch: .5, drift: 1, bright: 1, glow: .5, vivid: 1, grain: 0, retro: 'off', boost: !matchMedia('(pointer: coarse)').matches,
+  sens: 1, bassGain: 1, midGain: 1, trebleGain: 1, smooth: .4,
+  count: 'hour', wish: 'Happy New Year', text: '', textSize: .5, textBeat: true, names: true, quality: 'auto'
+};
+// The part of the settings that makes up a "look": this is what gets saved, shared and shuffled.
+const LOOK = ['scene', 'palette', 'custom', 'speed', 'trails', 'spin', 'mirror', 'zoom', 'punch', 'drift', 'bright', 'glow', 'vivid', 'grain', 'retro'];
+
+// name: [label, lowest, highest, step, how to show the value]
+const pct = v => Math.round(v * 100) + '%', times = v => v.toFixed(1) + '×';
+const SLIDERS = {
+  speed: ['Speed', .2, 3, .1, times], trails: ['Trails', 0, 1, .05, pct], zoom: ['Zoom', .5, 2.5, .1, times],
+  spin: ['Rotation', -1, 1, .05, v => v ? (v > 0 ? 'Right ' : 'Left ') + pct(Math.abs(v)) : 'Off'],
+  punch: ['Beat kick', 0, 1, .05, pct], drift: ['Colour drift', 0, 4, .1, times],
+  bright: ['Brightness', .4, 2, .05, pct], glow: ['Glow', 0, 1.5, .05, pct], vivid: ['Colour strength', 0, 1.6, .05, pct], grain: ['Film grain', 0, 1, .05, pct],
+  sens: ['Sensitivity', .3, 2.5, .1, times], bassGain: ['Bass', 0, 2, .1, times], midGain: ['Mids', 0, 2, .1, times], trebleGain: ['Treble', 0, 2, .1, times],
+  smooth: ['Smoothness', 0, 1, .05, pct], every: ['New scene every', 5, 180, 5, v => v < 60 ? v + ' s' : Math.floor(v / 60) + ' min' + (v % 60 ? ' ' + v % 60 + ' s' : '')],
+  pace: ['How wild', .5, 3, .1, times], textSize: ['Size', .1, 1, .05, pct]
+};
+const LOOKS = {
+  'First light':   {},
+  'Slow lounge':   { scene: 'ink', palette: 'rose', speed: .5, trails: .85, glow: .8, punch: .1 },
+  'Peak hour':     { scene: 'tunnel', palette: 'disco', speed: 1.6, punch: .9, glow: .7, spin: .15 },
+  'Northern sky':  { scene: 'aurora', palette: 'polar', speed: .7, trails: .7, punch: .1 },
+  'Media Player':  { scene: 'bars', palette: 'citrus', trails: .3, glow: .3, drift: 0, punch: 0 },
+  'Cathedral':     { scene: 'cells', palette: 'fireice', mirror: 8, speed: .6, glow: .7 },
+  'Molten':        { scene: 'lava', palette: 'flame', speed: 1.2, glow: .7 },
+  'Snowflake':     { scene: 'scope', palette: 'ocean', mirror: 6, trails: .85, spin: .2 },
+  'Silver screen': { scene: 'ridges', palette: 'mono', trails: .2, grain: .7, drift: 0, punch: .1 },
+  'New Year':      { scene: 'fireworks', palette: 'gold', trails: .8, glow: .9, punch: .3 },
+  'Home computer': { scene: 'bars', palette: 'disco', retro: 'dos', trails: .2, glow: .2, drift: 0 },
+  'Mainframe':     { scene: 'ridges', palette: 'mono', retro: 'green', trails: .3, punch: .1 },
+  'Butterfly':     { scene: 'silk', palette: 'candy', mirror: 4, speed: .8, trails: .7 },
+  'Deep space':    { scene: 'stars', palette: 'fireice', speed: 1.4, trails: .75, spin: -.15 }
+};
+// Oldschool styles: they repaint the finished picture, so each one works on every scene.
+const RETRO = { off: 'Off', crt: 'Tube television', dos: '16 colours', text: 'Text mode', green: 'Green monitor', amber: 'Amber monitor' };
+const MIRRORS = [0, 2, 3, 4, 6, 8, 12];
+</script>
+
+<!-- Shared toolbox that is placed in front of every scene -->
+<script type="x-shader" id="tools">
+precision highp float;
+#define PI 3.14159265
+#define TAU 6.2831853
+varying vec2 uv;
+uniform sampler2D prev, waveTex, specTex, histTex;
+uniform vec2 size;
+uniform vec3 c0, c1, c2, c3;
+uniform float time, ride, step60, bass, mid, treble, level, pulse, beats, seed, trails, head, hue, party;
+float hw, hh;                                    // half the screen width and height, in q units
+
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+mat2 rot(float a) { float s = sin(a), c = cos(a); return mat2(c, -s, s, c); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + 1.), f.x), f.y);
+}
+float fbm(vec2 p) { float v = 0., a = .5; for (int i = 0; i < 4; i++) { v += a * noise(p); p = rot(.5) * p * 2.03 + 11.; a *= .5; } return v; }
+vec3 pal(float t) {
+  t = fract(t + hue) * 4.;
+  return t < 1. ? mix(c0, c1, t) : t < 2. ? mix(c1, c2, t - 1.) : t < 3. ? mix(c2, c3, t - 2.) : mix(c3, c0, t - 3.);
+}
+float wav(float x) { return texture2D(waveTex, vec2(clamp(x, 0., 1.) * .99 + .005, .5)).r * 2. - 1.; }
+float spec(float f) { return texture2D(specTex, vec2(clamp(f, 0., 1.) * .99 + .005, .25)).r; }
+float peak(float f) { return texture2D(specTex, vec2(clamp(f, 0., 1.) * .99 + .005, .75)).r; }
+float hist(float f, float age) { return texture2D(histTex, vec2(clamp(f, 0., 1.) * .99 + .005, (head - clamp(age, 0., 1.) * 124.) / 128.)).r; }
+vec3 old(vec2 p) {
+  vec2 u = p * min(size.x, size.y) / size + .5, in01 = step(0., u) * step(u, vec2(1.));
+  vec3 c = texture2D(prev, u).rgb * in01.x * in01.y;
+  return max(c * pow(mix(.90, .9935, sqrt(trails)), step60) - .0014 * step60, 0.);
+}
+vec3 soften(vec3 c, vec2 q) { return mix(texture2D(prev, uv).rgb, c, 1. - pow(trails * .85, step60)); }
+</script>
+<script type="x-shader" id="vs">
+attribute vec2 p; varying vec2 uv;
+void main() { uv = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }
+</script>
+
+<!-- The finish: blend two scenes, turn, mirror, glow, and lay the message on top -->
+<script type="x-shader" id="fsShow">
+precision highp float;
+varying vec2 uv;
+uniform sampler2D texA, texB, textTex;
+uniform vec2 size;
+uniform vec3 c0, c1;
+uniform float blend, wipe, angle, mirror, zoom, kick, bright, glow, vivid, grain, boost, seed, words, wordSize, black, time;
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + 1.), f.x), f.y);
+}
+float part;
+vec3 get(vec2 u) {
+  u = 1. - abs(1. - mod(u, 2.));                 // past the edge the picture continues mirrored: never a hard border
+  if (part <= 0.) return texture2D(texA, u).rgb;
+  if (part >= 1.) return texture2D(texB, u).rgb;
+  return mix(texture2D(texA, u).rgb, texture2D(texB, u).rgb, part);
+}
+void main() {
+  float s = min(size.x, size.y); vec2 fit = s / size, q = (uv - .5) / fit;
+  // Three ways to go from one scene to the next
+  float order = wipe < .5 ? .5 : wipe < 1.5 ? length(q) * .95 : noise(q * 4.) * .65 + noise(q * 11.) * .35;
+  part = wipe < .5 ? blend : smoothstep(0., .25, blend * 1.25 - order);
+
+  vec2 p = q / (zoom * (1. + kick));
+  float c = cos(angle), n = sin(angle); p = mat2(c, -n, n, c) * p;
+  if (mirror > 1.) {
+    float seg = 6.2831853 / mirror * .5, a = atan(p.y, p.x), r = length(p);
+    a = abs(mod(a + seg, seg * 2.) - seg) + time * .05;
+    p = r * vec2(cos(a), sin(a)) + .10 * vec2(sin(time * .13), cos(time * .17));
+  }
+  vec2 u = p * fit + .5;
+  vec3 col = get(u);
+  if (glow > 0.) {
+    vec3 g = vec3(0.);
+    for (int i = 0; i < 12; i++) { float k = float(i), a = k * 2.39996; g += get(u + vec2(cos(a), sin(a)) * (.006 + .0035 * k) * fit); }
+    col += g / 12. * glow * 1.1;
+  }
+  col = 1. - exp(-col * 1.5 * bright);
+  col = max(mix(vec3(dot(col, vec3(.3, .59, .11))), col, vivid), 0.);
+  // Beamers wash out dark tones: deepen the shadows, lift the lights, and keep the corners brighter.
+  col = mix(col, clamp(col * 1.22 - .025, 0., 1.) * (.88 + .12 * col), boost);
+  col *= 1. - mix(.5, .2, boost) * smoothstep(.35, .85, length(uv - .5));
+  if (words > 0.) {
+    vec2 t = q / (1. + kick * 1.6); t.y += .006 * sin(t.x * 9. + time * 1.4);
+    vec2 w = t / (wordSize * vec2(1., .25)) + .5;
+    if (w.x > 0. && w.x < 1. && w.y > 0. && w.y < 1.) {
+      vec2 inkAndHalo = texture2D(textTex, w).rg;
+      col = mix(col, vec3(0.), inkAndHalo.g * .8 * words);
+      col = mix(col, mix(vec3(1.), mix(c0, c1, w.x), .18), inkAndHalo.r * words);
+    }
+  }
+  col *= 1. - black;
+  float r = hash(gl_FragCoord.xy + seed) - .5;
+  gl_FragColor = vec4(col + r / 255. + r * grain * .16, 1.);
+}
+</script>
+
+<!-- Oldschool computer looks. This runs last and rebuilds the finished picture out of big pixels or letters. -->
+<script type="x-shader" id="fsRetro">
+precision highp float;
+varying vec2 uv;
+uniform sampler2D pic, glyphs;
+uniform vec2 size;
+uniform float kind, cell, time;                  // cell = how many real pixels one old pixel takes
+float light(vec3 c) { return dot(c, vec3(.3, .59, .11)); }
+vec3 block(vec2 at, vec2 box) {                  // average colour of one big pixel
+  vec2 o = box * .25 / size, m = (floor(at / box) + .5) * box / size;
+  return (texture2D(pic, m + o).rgb + texture2D(pic, m - o).rgb + texture2D(pic, m + vec2(o.x, -o.y)).rgb + texture2D(pic, m + vec2(-o.x, o.y)).rgb) * .25;
+}
+float bayer2(vec2 a) { a = floor(mod(a, 2.)); return fract(a.x * .5 + a.y * .75); }
+float bayer(vec2 a) { return bayer2(a * .25) / 16. + bayer2(a * .5) / 4. + bayer2(a); }   // checker pattern that fakes in-between colours
+vec3 dosColour(float i) {                        // the 16 colours of early PC graphics cards
+  float hi = step(8., i); i -= hi * 8.;
+  vec3 c = vec3(step(4., i), step(2., mod(i, 4.)), mod(i, 2.)) * .667;
+  if (hi < .5 && i > 5.5 && i < 6.5) c.g = .333;
+  return c + hi * .333;
+}
+void main() {
+  vec2 at = gl_FragCoord.xy; vec3 c;
+  if (kind < 1.5) {                              // tube television
+    vec2 k = uv * 2. - 1.; k *= 1. + .045 * k.yx * k.yx; vec2 u = k * .5 + .5;
+    float shift = .0012 * dot(k, k) + .0004;
+    c = vec3(texture2D(pic, u + vec2(shift, 0.)).r, texture2D(pic, u).g, texture2D(pic, u - vec2(shift, 0.)).b);
+    float line = .5 + .5 * cos(6.2831853 * at.y / cell);
+    c *= mix(1.25, .62, line * (1. - .5 * light(c)));
+    float s = mod(at.x, 3.); c *= .84 + .32 * vec3(step(s, .9), step(1., s) * step(s, 1.9), step(2., s));
+    vec2 e = smoothstep(vec2(0.), vec2(.012), u) * smoothstep(vec2(0.), vec2(.012), 1. - u);
+    c *= e.x * e.y * (1. - .28 * dot(k * k, k * k) * .5);
+  } else if (kind < 2.5) {                       // 16 colours
+    c = block(at, vec2(cell)); c = max(mix(vec3(light(c)), c, 2.1), 0.) * 1.15;   // push colours apart, or most turn grey
+    c += (bayer(floor(at / cell)) - .5) * .30;
+    float best = 9.; vec3 pick = vec3(0.);
+    for (int i = 0; i < 16; i++) { vec3 p = dosColour(float(i)), d = p - c; float e = dot(d * d, vec3(.8, 1.1, .7)); if (e < best) { best = e; pick = p; } }
+    c = pick;
+  } else if (kind < 3.5) {                       // text mode: every block becomes a letter
+    vec2 box = vec2(2.5, 5.) * cell; box = floor(box);
+    vec3 b = block(at, box); float l = pow(light(b), .7), n = floor(clamp(l * 1.25, 0., .999) * 16.);
+    float ink = texture2D(glyphs, vec2((n + fract(at.x / box.x)) / 16., fract(at.y / box.y))).r;
+    c = b / max(max(b.r, max(b.g, b.b)), .04) * (.45 + .6 * l) * ink + b * .10;
+  } else {                                       // one-colour monitors
+    vec2 big = vec2(cell); float l = light(block(at, big)) * 1.35 + (bayer(floor(at / big)) - .47) * .22;
+    l = floor(clamp(l, 0., 1.) * 4. + .5) / 4.;
+    float halo = light(texture2D(pic, uv).rgb);
+    vec3 ink = kind < 4.5 ? vec3(.22, 1., .38) : vec3(1., .66, .12);
+    c = ink * (.035 + l * .92 + halo * .12) + vec3(.25) * l * l * ink.g * .5;
+    c *= mix(1., .55, step(cell - 1., mod(at.y, cell)));
+  }
+  gl_FragColor = vec4(c, 1.);
+}
+</script>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
+const pickOne = list => list[Math.floor(Math.random() * list.length)];
+const sceneById = id => SCENES.find(s => s.id === id);
+const store = {                                   // browser storage can be blocked, so never rely on it
+  get(k) { try { return JSON.parse(localStorage.getItem('visual-creator.' + k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem('visual-creator.' + k, JSON.stringify(v)); } catch {} }
+};
+
+/* Copies only valid values, so an old save or a mistyped code can't break anything. */
+const isColour = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+function clean(from, keys = Object.keys(DEFAULTS)) {
+  const out = {};
+  if (!from || typeof from !== 'object') return out;
+  for (const k of keys) {
+    const v = from[k];
+    if (v === undefined) continue;
+    if (SLIDERS[k]) { if (Number.isFinite(v)) out[k] = clamp(v, SLIDERS[k][1], SLIDERS[k][2]); }
+    else if (k === 'scene') { if (sceneById(v)) out[k] = v; }
+    else if (k === 'palette') { if (Object.hasOwn(PALETTES, v) || v === 'custom') out[k] = v; }
+    else if (k === 'mirror') { if (MIRRORS.includes(v)) out[k] = v; }
+    else if (k === 'retro') { if (Object.hasOwn(RETRO, v)) out[k] = v; }
+    else if (k === 'quality') { if (['auto', 'sharp', 'fast'].includes(v)) out[k] = v; }
+    else if (k === 'custom') { if (Array.isArray(v) && v.length === 3 && v.every(isColour)) out[k] = [...v]; }
+    else if (k === 'pool') { if (Array.isArray(v)) out[k] = v.filter(sceneById); }
+    else if (k === 'count') { if (['off', 'minute', 'hour', 'always'].includes(v)) out[k] = v; }
+    else if (k === 'text' || k === 'wish') { if (typeof v === 'string') out[k] = v.slice(0, 40); }
+    else if (typeof v === 'boolean') out[k] = v;
+  }
+  return out;
+}
+const S = { ...structuredClone(DEFAULTS), ...clean(store.get('settings')) };
+let saveTimer;
+const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => store.set('settings', S), 300); };
+
+/* ═════════════ 1. SOUND IN ═════════════
+   Microphone, computer sound, music file or demo beat  >  AnalyserNode  >  numbers we can draw with. */
+
+let audio = null, analyser = null;      // the browser's audio engine, and the part that splits sound into pitches
+let stopSource = null;                  // switches off whatever is playing
+let pauseSource = null;                 // only for music files
+let micId = '';
+
+function openAudio() {
+  shut();
+  audio = new (window.AudioContext || window.webkitAudioContext)();
+  audio.resume();
+  analyser = audio.createAnalyser();
+  analyser.fftSize = 2048;              // looks at 2048 samples (about 1/20 s) at a time
+  analyser.smoothingTimeConstant = 0.3; // low = quick reactions
+}
+function shut() {
+  stopSource?.(); audio?.close();
+  stopSource = pauseSource = audio = analyser = null;
+}
+
+// Phones and laptops normally clean up sound for calls. That ruins music, so switch it off.
+const RAW = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+
+function useStream(stream, lost) {
+  openAudio();
+  audio.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(analyser);  // not to the speakers: no squeal
+  stopSource = () => stream.getTracks().forEach(t => t.stop());
+  stream.getTracks().forEach(t => t.onended = () => { stop(); say(lost); });
+  begin();
+}
+
+async function startMic() {
+  if (!navigator.mediaDevices?.getUserMedia)
+    return say('This browser only allows the microphone on a secure (https) page.');
+  $('mic').disabled = true;
+  try {
+    useStream(await navigator.mediaDevices.getUserMedia({ audio: { ...RAW, ...(micId && { deviceId: { exact: micId } }) } }), 'The microphone was disconnected.');
+  } catch (e) {
+    micId = '';
+    if (audio) return toast('That microphone could not be opened');
+    say(e.name === 'NotFoundError'
+      ? 'No microphone was found. You can still play a music file or the demo beat.'
+      : 'The microphone isn’t available yet. If you just allowed it, press the button again. Inside the Claude app it is blocked, so open this page in your normal browser.');
+  } finally { $('mic').disabled = false; }
+}
+
+/* Listens to what the laptop itself plays, through the browser's "share your screen" window. */
+async function startComputer() {
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { ...RAW, suppressLocalAudioPlayback: false }, systemAudio: 'include' });
+    if (!stream.getAudioTracks().length) {
+      stream.getTracks().forEach(t => t.stop());
+      return say('No sound was shared. Try again, and switch on “share audio” in the window that opens.');
+    }
+    useStream(stream, 'Sound sharing was stopped.');
+  } catch { say('Sharing was cancelled, or this browser can’t share sound. The microphone works everywhere.'); }
+}
+
+function startFiles(list) {
+  const files = [...list];
+  if (!files.length) return;
+  openAudio();
+  const player = new Audio(); let at = 0, url, failed = 0;
+  audio.createMediaElementSource(player).connect(analyser);
+  analyser.connect(audio.destination);
+  const play = () => {
+    URL.revokeObjectURL(url);
+    player.src = url = URL.createObjectURL(files[at]);
+    player.play().catch(() => {});
+    toast(files[at].name.replace(/\.[^.]+$/, ''), true);
+  };
+  const forward = () => { at = (at + 1) % files.length; play(); };
+  player.onplaying = () => failed = 0;
+  player.onended = forward;
+  player.onerror = () => { if (++failed >= files.length) { stop(); say('This browser can’t play that file. MP3 works everywhere.'); } else forward(); };
+  stopSource = () => { player.onerror = player.onended = null; player.pause(); URL.revokeObjectURL(url); };
+  pauseSource = () => { player.paused ? player.play() : player.pause(); toast(player.paused ? 'Paused' : 'Playing', true); };
+  begin(); play();
+}
+
+/* A small drum loop made from pure maths, so you can test without music. */
+function startDemo() {
+  openAudio();
+  const out = audio.createGain();
+  out.gain.value = 0.5; out.connect(analyser); out.connect(audio.destination);
+  const hiss = audio.createBuffer(1, audio.sampleRate / 10, audio.sampleRate);
+  hiss.getChannelData(0).forEach((_, i, d) => d[i] = Math.random() * 2 - 1);
+
+  const tone = (type, f0, f1, t, len, vol) => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f1, t + len * .4);
+    g.gain.setValueAtTime(.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + .008);
+    g.gain.exponentialRampToValueAtTime(.0001, t + len);
+    o.connect(g).connect(out); o.start(t); o.stop(t + len);
+  };
+  const hat = (t, vol) => {
+    const s = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+    s.buffer = hiss; f.type = 'highpass'; f.frequency.value = 6000;
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + .07);
+    s.connect(f).connect(g).connect(out); s.start(t);
+  };
+  const notes = [220, 261.6, 329.6, 440, 392, 329.6, 261.6, 329.6];
+  let n = 0, next = audio.currentTime + .1;
+  const plan = () => {                       // plan notes just ahead of time so the rhythm stays tight
+    // If the browser paused us (hidden tab), skip the missed notes instead of playing them all at once.
+    while (next < audio.currentTime) { next += .125; n++; }
+    while (next < audio.currentTime + .3) {
+      const rest = (n >> 4) % 8 === 7;                                             // every 16 s the drums drop out for a bar
+      if (n % 4 === 0 && !rest) tone('sine', 150, 46, next, .35, .9);              // kick drum: bass
+      if (!rest) hat(next, n % 4 === 2 ? .4 : .12);                                // hi-hat: treble
+      const shift = [1, .8409, .6674, .7492][(n >> 4) % 4];
+      tone('triangle', notes[n % 8] * shift * 2, notes[n % 8] * shift * 2, next, .28, .22);  // melody: mids
+      n++; next += .125;                                                           // 120 beats per minute
+    }
+  };
+  plan();
+  const timer = setInterval(plan, 80);
+  stopSource = () => clearInterval(timer);
+  begin();
+}
+
+/* ═════════════ 2. SOUND TO NUMBERS ═════════════ */
+
+const bands = {
+  bass:   { from: 30,   to: 220,  weight: 1, gain: 'bassGain' },   // kick drum, bass guitar
+  mid:    { from: 220,  to: 2500, weight: 2, gain: 'midGain' },    // voices, guitars, synths
+  treble: { from: 2500, to: 9000, weight: 5, gain: 'trebleGain' }  // cymbals, "s" sounds. Naturally quiet, so boosted
+};
+const BANDS = Object.values(bands);
+for (const b of BANDS) Object.assign(b, { value: 0, peak: 0, noise: 0 });
+
+const SILENCE = 0.008;                       // anything quieter than this counts as a silent room
+const PITCHES = 128, ROWS = 128;             // detail of the spectrum, and how many moments we remember
+const spectrum = new Float32Array(1024), samples = new Float32Array(2048);
+const waveSmooth = new Float32Array(256), wavePixels = new Uint8Array(256);
+const pitchNow = new Float32Array(PITCHES), pitchPeak = new Float32Array(PITCHES), pitchNoise = new Float32Array(PITCHES);
+const specPixels = new Uint8Array(PITCHES * 2);
+let pitchTop = 0, pulse = 0, beats = 0, beatNow = false, bassAverage = 0, lastBeat = 0, waveGain = 1, calmLevel = 0, quietFor = 0, dropNow = false;
+
+function forget() {                          // start fresh when the sound source changes
+  for (const b of BANDS) b.peak = b.noise = 0;
+  pitchNoise.fill(0); pitchTop = 0; waveGain = 1;
+}
+
+function listen(dt, now) {
+  if (analyser) {
+    analyser.getFloatFrequencyData(spectrum);        // loudness per pitch, in decibels
+    analyser.getFloatTimeDomainData(samples);        // the raw sound wave
+    for (let i = 0; i < 1024; i++) spectrum[i] = 10 ** (Math.max(spectrum[i], -200) / 20);   // decibels to plain loudness
+  } else { spectrum.fill(0); samples.fill(0); }
+  const hz = (audio?.sampleRate || 48000) / 2048;    // width of one spectrum step
+  const rise = 40 - 30 * S.smooth, fall = 10 - 8 * S.smooth;   // jump up fast, sink back slowly
+  const learn = 1 - Math.exp(-dt / 30);
+
+  for (const b of BANDS) {
+    let energy = 0;
+    for (let i = Math.ceil(b.from / hz), end = Math.min(1023, b.to / hz); i <= end; i++) energy += spectrum[i] ** 2;
+    const loud = Math.sqrt(energy) * b.weight;
+    b.noise = loud < b.noise ? loud : b.noise + (loud - b.noise) * learn;   // learn steady noise (a beamer fan) and subtract it
+    b.loud = Math.max(0, loud - b.noise);
+    b.peak = Math.max(b.loud, b.peak * Math.exp(-dt / 8));                  // remember the loudest recent moment: adapts to the volume
+  }
+  const loudest = Math.max(...BANDS.map(b => b.peak));
+  for (const b of BANDS) {
+    b.raw = clamp(b.loud / Math.max(b.peak, loudest * .3, SILENCE));
+    const target = clamp(b.raw * S.sens * S[b.gain]);
+    b.value += (target - b.value) * (1 - Math.exp(-dt * (target > b.value ? rise : fall)));
+  }
+
+  // The full spectrum, spaced like piano keys: every step to the right is the same musical distance.
+  let top = 0;
+  for (let i = 0; i < PITCHES; i++) {
+    const f = 40 * 250 ** (i / (PITCHES - 1)), g = f * 1.044, a = f / hz, z = Math.min(1022, g / hz);
+    let v = 0;
+    if (z - a < 1) { const k = Math.floor(a); v = spectrum[k] + (spectrum[k + 1] - spectrum[k]) * (a - k); }
+    else for (let k = Math.floor(a); k <= z; k++) v = Math.max(v, spectrum[k]);
+    v *= (f / 100) ** .45;                                                  // high tones carry less energy, so lift them
+    pitchNoise[i] = v < pitchNoise[i] ? v : pitchNoise[i] + (v - pitchNoise[i]) * learn;
+    v = Math.max(0, v - pitchNoise[i]); top = Math.max(top, v);
+    const own = S[f < 220 ? 'bassGain' : f < 2500 ? 'midGain' : 'trebleGain'];
+    const target = clamp((v / Math.max(pitchTop, SILENCE * .5)) ** .65 * S.sens * own);
+    pitchNow[i] += (target - pitchNow[i]) * (1 - Math.exp(-dt * (target > pitchNow[i] ? rise : fall)));
+    pitchPeak[i] = Math.max(pitchNow[i], pitchPeak[i] - dt * .35);
+    specPixels[i] = pitchNow[i] * 255; specPixels[i + PITCHES] = pitchPeak[i] * 255;
+  }
+  pitchTop = Math.max(top, pitchTop * Math.exp(-dt / 8));
+
+  // A beat = bass that is suddenly well above its recent average.
+  const kick = bands.bass.raw;
+  beatNow = !newYear.close && kick > .35 && kick > bassAverage * 1.35 && now - lastBeat > .25;
+  if (beatNow) { pulse = 1; beats++; lastBeat = now; }
+  else if (now - lastBeat > 3.5) { pulse = .7; beats++; lastBeat = now; }   // nothing playing: keep breathing slowly
+  if (newYear.tick) { pulse = 1; beats++; lastBeat = now; newYear.tick = false; }   // the countdown keeps its own beat
+  bassAverage += (kick - bassAverage) * (1 - Math.exp(-dt * 3));
+  pulse *= Math.exp(-dt * 3.2);
+
+  // A "drop" = the bass comes back hard after at least 1.5 quiet seconds.
+  calmLevel += (kick - calmLevel) * (1 - Math.exp(-dt * 4));
+  dropNow = beatNow && quietFor > 1.5 && kick > .6;
+  quietFor = calmLevel < .16 ? quietFor + dt : beatNow || kick > .5 ? 0 : quietFor;
+
+  let high = 0;
+  for (const s of samples) high = Math.max(high, Math.abs(s));
+  const wanted = .8 / Math.max(high, SILENCE * 3);
+  waveGain += (wanted - waveGain) * (1 - Math.exp(-dt * (wanted < waveGain ? 20 : .6)));
+  for (let i = 0; i < 256; i++) {
+    let sum = 0;
+    for (let k = 0; k < 8; k++) sum += samples[i * 4 + k];
+    waveSmooth[i] += (sum / 8 * waveGain * Math.min(S.sens, 1.5) - waveSmooth[i]) * (1 - Math.exp(-dt * (40 - 30 * S.smooth)));
+    wavePixels[i] = Math.round(clamp(waveSmooth[i] * .5 + .5) * 255);
+  }
+}
+
+/* ═════════════ 3. NUMBERS TO PICTURE ═════════════
+   Two "decks", like a DJ: one shows the current scene, the other fades in the next. */
+
+let stage = null, stageView = null;            // the beamer window, and the canvas inside it
+const canvas = $('view'), calm = matchMedia('(prefers-reduced-motion: reduce)');
+let gl, parallel, show, old, glyphTex, screen, programs = {}, shared = {}, sample = {}, decks = [], textTex;
+let blend = 0, wipe = 0, moving = false, waiting = null, head = 0, rowClock = 0;
+
+function program(source) {                      // starts compiling, without waiting for the result
+  const p = gl.createProgram(), parts = [];
+  for (const [type, text] of [[gl.VERTEX_SHADER, $('vs').textContent.trim()], [gl.FRAGMENT_SHADER, source]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(p, s); parts.push(s);
+  }
+  gl.bindAttribLocation(p, 0, 'p'); gl.linkProgram(p);
+  const at = {};
+  return {
+    p, u: name => name in at ? at[name] : at[name] = gl.getUniformLocation(p, name),
+    ready: () => !parallel || gl.getProgramParameter(p, parallel.COMPLETION_STATUS_KHR),
+    check() {
+      if (this.ok || gl.isContextLost()) return;
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(parts.map(s => gl.getShaderInfoLog(s)).join('') + gl.getProgramInfoLog(p));
+      this.ok = true;
+    }
+  };
+}
+const sceneProgram = id => programs[id] ??= program(
+  $('tools').textContent.trim() + sceneById(id).glsl +
+  '\nvoid main() { float s = min(size.x, size.y); hw = .5 * size.x / s; hh = .5 * size.y / s; gl_FragColor = vec4(clamp(scene((uv - .5) * size / s), 0., 1.), 1.); }');
+
+function texture(w, h, format, data, wrap = 'CLAMP_TO_EDGE') {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, format, w, h, 0, format, gl.UNSIGNED_BYTE, data);
+  for (const [k, v] of [['MIN_FILTER', 'LINEAR'], ['MAG_FILTER', 'LINEAR'], ['WRAP_S', 'CLAMP_TO_EDGE'], ['WRAP_T', wrap]])
+    gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl[v]);
+  return t;
+}
+function soundTextures(wave, spec, hist) {
+  return { waveTex: texture(256, 1, gl.LUMINANCE, wave), specTex: texture(PITCHES, 2, gl.LUMINANCE, spec), histTex: texture(PITCHES, ROWS, gl.LUMINANCE, hist, 'REPEAT') };
+}
+
+// Two images per deck: we read the old frame from one while painting the new frame in the other.
+function makeDeck(w, h) {
+  return { w, h, images: [0, 1].map(() => {
+    const tex = texture(w, h, gl.RGBA, null), fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    return { tex, fb };
+  }) };
+}
+const freeDeck = d => d?.images.forEach(i => { gl.deleteTexture(i.tex); gl.deleteFramebuffer(i.fb); });
+
+// Heavy scenes get fewer pixels on slow devices. Each scene remembers its own level of detail.
+let details = {};
+const detailOf = id => S.quality === 'sharp' ? 1 : S.quality === 'fast' ? .5 : (details[id] ??= { value: 1, before: 0, tries: 0 }).value;
+function deckFor(id) {
+  const d = makeDeck(Math.max(2, Math.round(canvas.width * detailOf(id))), Math.max(2, Math.round(canvas.height * detailOf(id))));
+  d.id = id;
+  return d;
+}
+
+function setup() {
+  gl = canvas.getContext('webgl', { alpha: false, antialias: false, powerPreference: 'high-performance' });
+  if (!gl) return false;
+  parallel = gl.getExtension('KHR_parallel_shader_compile');
+  programs = {}; decks = []; blend = 0; moving = false; waiting = null;
+  show = program($('fsShow').textContent.trim()); old = program($('fsRetro').textContent.trim()); screen = null;
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  shared = soundTextures(null, null, new Uint8Array(PITCHES * ROWS));
+  // A made-up song for the thumbnails, so they look alive even in a silent room
+  const song = (f, t) => 255 * clamp((.5 + .5 * Math.sin(f * 21 + t * .3)) * (1 - f * .5) * (.45 + .55 * Math.abs(Math.sin(t * .13 + f * 4))));
+  sample = soundTextures(
+    Uint8Array.from({ length: 256 }, (_, i) => 128 + 60 * Math.sin(i * .15) * Math.sin(i * .041)),
+    Uint8Array.from({ length: PITCHES * 2 }, (_, i) => song((i % PITCHES) / PITCHES, 5)),
+    Uint8Array.from({ length: PITCHES * ROWS }, (_, i) => song((i % PITCHES) / PITCHES, Math.floor(i / PITCHES))));
+  textTex = texture(2, 2, gl.RGBA, null);
+  sceneProgram(S.scene).check(); show.check();
+  resize(); drawn = null; drawGlyphs();
+  return true;
+}
+
+/* Sixteen characters from empty to full, drawn side by side. Bright spots in the picture get the fuller ones. */
+function drawGlyphs() {
+  const c = document.createElement('canvas'); c.width = 16 * 32; c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, c.width, 64);
+  g.fillStyle = '#fff'; g.font = '700 52px Consolas, Menlo, "Courier New", monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  [...' .:-~+=*cox%#8&@'].forEach((t, i) => g.fillText(t, i * 32 + 16, 33, 30));
+  glyphTex = texture(2, 2, gl.RGBA, null);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+}
+
+function resize() {
+  if (!gl) return;
+  const { innerWidth, innerHeight, devicePixelRatio } = stage || window;     // the beamer window decides the shape, if there is one
+  if (innerWidth < 50 || innerHeight < 50) return;                          // minimised
+  // The long side is 1280 pixels: exactly 1280×720 on a 720p beamer and 1280×800 on a WXGA one. "Sharp" goes up to 1920.
+  const scale = Math.min(devicePixelRatio || 1, 2, (S.quality === 'sharp' ? 1920 : 1280) / Math.max(innerWidth, innerHeight));
+  const w = Math.max(2, Math.round(innerWidth * scale)), h = Math.max(2, Math.round(innerHeight * scale));
+  if (decks.length && w === canvas.width && h === canvas.height) return;
+  canvas.width = w; canvas.height = h;
+  if (screen) { freeDeck(screen); screen = null; }
+  decks = (decks.length ? decks : [{ id: S.scene }]).map(d => { if (d.images) freeDeck(d); return deckFor(d.id); });
+}
+
+function paint(prog, target, w, h, textures, values) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+  gl.viewport(0, 0, w, h);
+  gl.useProgram(prog.p);
+  let unit = 0;
+  for (const k in textures) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, textures[k]); gl.uniform1i(prog.u(k), unit++); }
+  gl.uniform2f(prog.u('size'), w, h);
+  for (const k in values) { const v = values[k]; v.length ? gl.uniform3fv(prog.u(k), v) : gl.uniform1f(prog.u(k), v); }
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+function advance(deck, textures, values) {
+  const prog = sceneProgram(deck.id); prog.check();
+  paint(prog, deck.images[1].fb, deck.w, deck.h, { prev: deck.images[0].tex, ...textures }, values);
+  deck.images.reverse();
+}
+
+/* Colours glide to a new palette instead of jumping. */
+const toRGB = hex => [1, 3, 5].map(i => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 1.25);
+const coloursOf = id => id === 'custom' ? [...S.custom, S.custom[1]] : PALETTES[id].slice(1);
+let tint = coloursOf(S.palette).map(toRGB);
+const tints = list => ({ c0: list[0], c1: list[1], c2: list[2], c3: list[3] });
+
+/* Words are drawn on a hidden canvas, only when they change: letters in red, a soft shadow in green.
+   There is one big line, and an optional small line below it. */
+let drawn = null;
+function drawText(big = '', small = '') {
+  if (!gl || drawn === big + '|' + small) return;
+  drawn = big + '|' + small;
+  const c = document.createElement('canvas'); c.width = 2048; c.height = 512;
+  const g = c.getContext('2d'), font = px => `700 ${px}px "Avenir Next", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif`;
+  g.fillStyle = '#000'; g.fillRect(0, 0, 2048, 512);
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.globalCompositeOperation = 'lighter';
+  const line = (text, px, y) => {
+    g.font = font(px);
+    const clock = /^[\d:]+$/.test(text), cell = ch => px * (ch === ':' ? .32 : .64);      // fixed widths, so a ticking clock doesn't wobble
+    const width = clock ? [...text].reduce((w, ch) => w + cell(ch), 0) : g.measureText(text).width, fit = Math.min(1, 1840 / width);
+    g.font = font(px * fit);
+    const put = () => {
+      if (!clock) return g.fillText(text, 1024, y);
+      let x = 1024 - width * fit / 2;
+      for (const ch of text) { g.fillText(ch, x + cell(ch) * fit / 2, y); x += cell(ch) * fit; }
+    };
+    g.shadowColor = '#0f0'; g.shadowBlur = 50; g.fillStyle = '#0f0'; put();
+    g.shadowBlur = 0; g.fillStyle = '#f00'; put();
+  };
+  if (big && small) { line(big, 290, 190); line(small, 120, 418); } else if (big) line(big, big.length < 3 ? 440 : 300, 266);
+  gl.bindTexture(gl.TEXTURE_2D, textTex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+}
+
+/* ═════════════ NEW YEAR ═════════════
+   Follows the device's own clock, so it needs no internet. The rehearsal simply pretends it is 15 seconds to midnight. */
+const newYear = { shift: 0, party: false, close: false, tick: false, second: -1, before: null, size: 0, beat: 0, rush: 1 };
+
+function followClock() {
+  const n = newYear, now = new Date(Date.now() + n.shift), year = now.getFullYear();
+  const after = (now - new Date(year, 0, 1)) / 1000, left = (new Date(year + 1, 0, 1) - now) / 1000;
+  const on = stopSource && S.count !== 'off', show = on && left <= { minute: 60, hour: 3600, always: Infinity }[S.count];
+  const party = !!on && after < (n.shift ? 20 : 120);
+
+  if (party && !n.party) {                         // midnight!
+    n.before = look(); S.palette = 'disco'; S.mirror = 0; S.zoom = 1; S.spin = 0; angle = 0; blackout = false; n.beat = 0;
+    goTo('fireworks', true);
+  }
+  if (!party && n.party) {                         // afterwards everything goes back to how it was
+    n.shift = 0;
+    if (n.before) { Object.assign(S, n.before); goTo(S.scene, true); refresh(); }
+    n.before = null;
+  }
+  n.party = party;
+  n.close = party || (show && left <= 10);
+  n.rush = show && left <= 60 ? 1 + 1.4 * (1 - left / 60) : 1;     // the last minute speeds up
+
+  const s = Math.ceil(left);
+  if (party) {
+    drawText(String(year), S.wish.trim());
+    n.size = 1.05;
+    if (after > n.beat) { n.tick = true; n.beat = after + .8; }
+  } else if (show) {
+    const two = v => String(v).padStart(2, '0'), days = Math.floor(s / 86400), clock = [Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60, s % 60].map(two);
+    if (s <= 60) drawText(String(s));
+    else drawText((s < 3600 ? clock.slice(1) : clock).join(':'), days ? `+ ${days} ${days > 1 ? 'days' : 'day'} to ${year + 1}` : String(year + 1));
+    n.size = s <= 10 ? 1.7 : s <= 60 ? 1.1 : S.textSize;
+    if (s <= 10 && s !== n.second) n.tick = true;
+  } else { drawText(S.text.trim()); n.size = S.textSize; }
+  n.second = s;
+}
+function rehearse() {
+  const now = new Date();
+  if (S.count === 'off') change('count', 'hour');
+  if (newYear.party) return;
+  newYear.shift = new Date(now.getFullYear() + 1, 0, 1) - now - 15000;
+  panel(false);
+}
+
+/* Thumbnails: paint a scene very small for a moment, then copy it into the settings panel. */
+let thumbQueue = [];
+function drawThumb() {
+  const id = thumbQueue[0], to = $('thumb-' + id);
+  if (!to) return thumbQueue.shift();
+  if (!sceneProgram(id).ready()) return;
+  thumbQueue.shift();
+  const w = Math.min(240, canvas.width), h = Math.min(150, canvas.height), deck = makeDeck(w, h), colours = tints(coloursOf(S.palette).map(toRGB));
+  deck.id = id;
+  for (let i = 0; i < 26; i++) advance(deck, sample, { ...colours, time: 14 + i * .05, ride: 9 + i * .06, step60: 2, bass: .55, mid: .5, treble: .5, level: .5, pulse: .75 * .93 ** i, beats: 4, seed: i, trails: .6, head: 100, hue: 0, party: 0 });
+  paint(show, null, w, h, { texA: deck.images[0].tex, texB: deck.images[0].tex, textTex }, { c0: colours.c0, c1: colours.c1, blend: 0, wipe: 0, angle: 0, mirror: 0, zoom: 1, kick: 0, bright: 1.1, glow: .5, vivid: 1, grain: 0, boost: 0, seed: 1, words: 0, wordSize: 1, black: 0, time: 0 });
+  to.width = w; to.height = h;
+  to.getContext('2d').drawImage(canvas, 0, canvas.height - h, w, h, 0, 0, w, h);
+  freeDeck(deck);
+}
+
+const live = { speed: S.speed, zoom: S.zoom, spin: S.spin, glow: S.glow, vivid: S.vivid, trails: S.trails };   // these glide to their new value
+let then = 0, time = 0, ride = 0, angle = 0, hue = 0, black = 0, blackout = false, frameTime = .016, steady = 0, since = 0;
+
+/* Each frame asks for the next one. With a beamer window open, that window sets the pace,
+   so the show stays smooth even if you put another program over the laptop window. */
+let ticket = 0, lastFrame = 0;
+function nextFrame() {
+  const mine = ++ticket, pace = stage && stage.document.visibilityState === 'visible' ? stage : window;
+  pace.requestAnimationFrame(() => { if (mine === ticket) frame(performance.now()); });
+}
+setInterval(() => { if (performance.now() - lastFrame > 400) nextFrame(); }, 250);   // the window that set the pace was closed or hidden
+
+function frame(ms) {
+  lastFrame = ms;
+  nextFrame();
+  const real = (ms - then) / 1000, dt = clamp(real, .001, .05);
+  then = ms;
+  followClock();
+  listen(dt, ms / 1000);
+  for (const [id, k] of [['mBass', 'bass'], ['mMid', 'mid'], ['mTreble', 'treble']]) $(id).style.transform = `scaleY(${bands[k].value.toFixed(3)})`;
+  if (!gl || gl.isContextLost()) return;
+  rotate(clamp(real, 0, 1));
+
+  const gentle = calm.matches ? .35 : 1;        // respects the device's "reduce motion" setting
+  const bass = bands.bass.value * gentle, mid = bands.mid.value * gentle, treble = bands.treble.value * gentle;
+  for (const k in live) live[k] += (S[k] - live[k]) * (1 - Math.exp(-dt * 3));
+  const step = dt * gentle * live.speed * newYear.rush;
+  time += step; ride += step * (.35 + 2.2 * bass); angle += dt * gentle * live.spin * .6;
+  if (!S.spin) angle += (Math.round(angle / 6.2831853) * 6.2831853 - angle) * (1 - Math.exp(-dt * 1.5));   // rotation off: turn upright again
+  hue += dt * .025 * S.drift;
+  black += ((blackout ? 1 : 0) - black) * (1 - Math.exp(-dt * 5));
+  const goal = coloursOf(S.palette).map(toRGB);
+  tint = tint.map((c, i) => c.map((v, k) => v + (goal[i][k] - v) * (1 - Math.exp(-dt * 2.5))));
+
+  // Send the sound to the graphics chip
+  gl.activeTexture(gl.TEXTURE0);
+  const send = (tex, y, w, h, data) => { gl.bindTexture(gl.TEXTURE_2D, tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, w, h, gl.LUMINANCE, gl.UNSIGNED_BYTE, data); };
+  send(shared.waveTex, 0, 256, 1, wavePixels);
+  send(shared.specTex, 0, PITCHES, 2, specPixels);
+  for (rowClock += dt * 42; rowClock >= 1; rowClock--) { head = (head + 1) % ROWS; send(shared.histTex, head, PITCHES, 1, specPixels.subarray(0, PITCHES)); }
+
+  if (thumbQueue.length) drawThumb();
+
+  const seed = Math.floor(ms / 50) % 97, values = {
+    ...tints(tint), time, ride, step60: dt * 60 * Math.sqrt(live.speed), bass, mid, treble, level: (bass + mid + treble) / 3, pulse: pulse * gentle,
+    beats: beats % 997, seed, trails: live.trails, head: head + rowClock - .5, hue: hue % 1, party: newYear.party ? 1 : 0
+  };
+  // Is the next scene compiled? Then start fading it in on the second deck.
+  if (waiting && !moving && sceneProgram(waiting).ready()) {
+    freeDeck(decks[1]); decks[1] = deckFor(waiting); waiting = null;
+    blend = 0; wipe = calm.matches ? 0 : Math.floor(Math.random() * 3); moving = true;
+  }
+  for (const d of decks) advance(d, shared, values);
+  if (moving) {
+    blend += dt / 1.8;
+    if (blend >= 1) { freeDeck(decks.shift()); blend = 0; moving = false; steady = 0; }
+  }
+  const retro = S.retro !== 'off' && old.ready();
+  if (retro) { old.check(); screen ??= makeDeck(canvas.width, canvas.height); }
+  paint(show, retro ? screen.images[0].fb : null, canvas.width, canvas.height, { texA: decks[0].images[0].tex, texB: (decks[1] || decks[0]).images[0].tex, textTex }, {
+    c0: tint[0], c1: tint[1], blend: blend * blend * (3 - 2 * blend), wipe, angle, mirror: S.mirror, zoom: live.zoom, kick: pulse * pulse * S.punch * .10 * gentle,
+    bright: S.bright, glow: live.glow, vivid: live.vivid, grain: S.grain, boost: S.boost ? 1 : 0, seed, black, time,
+    words: drawn !== '|' && stopSource ? (S.textBeat && !newYear.close ? .72 + .28 * Math.max(pulse, bass) : 1) : 0,
+    wordSize: newYear.size * canvas.width / Math.min(canvas.width, canvas.height)
+  });
+  // At 1280 wide one old pixel is 4 real ones: 320×180, or on WXGA exactly the 320×200 of old PC games.
+  if (retro) paint(old, null, canvas.width, canvas.height, { pic: screen.images[0].tex, glyphs: glyphTex },
+    { kind: Object.keys(RETRO).indexOf(S.retro), cell: Math.max(2, Math.round(Math.max(canvas.width, canvas.height) / 320)), time });
+  if (stage) {                                    // copy the finished picture to the beamer
+    if (stageView.canvas.width !== canvas.width || stageView.canvas.height !== canvas.height) { stageView.canvas.width = canvas.width; stageView.canvas.height = canvas.height; }
+    stageView.drawImage(canvas, 0, 0);
+  }
+  if (real < .25) tuneDetail(real);
+}
+
+/* Too slow for this device? Paint fewer pixels. If that doesn't help (say, a battery-saver limit), put the detail back. */
+function tuneDetail(real) {
+  if (S.quality !== 'auto' || moving || thumbQueue.length) { steady = 0; return; }
+  frameTime += (real - frameTime) * .06;
+  if (++steady < 90) return;
+  steady = 0;
+  const deck = decks[0], d = details[deck.id] ??= { value: 1, before: 0, tries: 0 };
+  if (d.tries > 5) return;
+  const old = d.value;
+  if (d.before && frameTime > d.before * .93) { if (++d.miss >= 2) { d.value = 1; d.tries = 9; } } else d.miss = 0;
+  if (d.tries < 9 && frameTime > .023 && d.value > .35) { d.before = frameTime; d.value *= .78; d.tries++; } else if (d.tries < 9) d.before = 0;
+  if (d.value !== old) { freeDeck(deck); decks[0] = deckFor(deck.id); }
+}
+
+/* ═════════════ 4. ROTATION: THE SHOW RUNS ITSELF ═════════════ */
+
+let bag = [];
+function goTo(id, quietly) {
+  S.scene = id; since = 0; save();
+  if (gl) { sceneProgram(id); waiting = id; }
+  if (!moving && decks[0]?.id === id) waiting = null;
+  $('now').textContent = sceneById(id).name;
+  if (S.names && !quietly && stopSource) toast(sceneById(id).name);
+  mark();
+}
+const pool = () => S.pool.length ? SCENES.filter(s => S.pool.includes(s.id)).map(s => s.id) : SCENES.map(s => s.id);
+function step(by) {
+  const list = pool(), at = list.indexOf(S.scene);
+  goTo(list[at < 0 ? 0 : (at + by + list.length) % list.length]);
+}
+function autoNext() {
+  if (S.shuffle) {                               // a shuffled bag: every scene appears once before any repeats
+    const fits = id => pool().includes(id) && id !== S.scene;
+    bag = bag.filter(fits);
+    if (!bag.length) bag = pool().filter(fits).sort(() => Math.random() - .5);
+    if (bag.length) goTo(bag.pop()); else since = 0;
+  } else step(1);
+  if (S.colours) S.palette = pickOne(Object.keys(PALETTES).filter(p => p !== S.palette));
+  if (S.mirrors) S.mirror = Math.random() < .5 ? 0 : pickOne(MIRRORS);
+  save(); mark();
+}
+
+/* ═════════════ SUPER RANDOM ═════════════
+   Every part of the look has its own timer, so there is always something changing, but never everything at once.
+   A change waits for a beat. A big drop changes the scene, colours and mirrors together. */
+const some = (a, b) => a + Math.random() * (b - a), other = (list, now) => pickOne(list.filter(x => x !== now));
+const CHAOS = {   // [shortest wait, longest wait in seconds, what to change]
+  scene:   [8, 16,  () => { const next = pool().filter(id => id !== S.scene); if (next.length) goTo(pickOne(next), true); }],
+  palette: [5, 11,  () => S.palette = other(Object.keys(PALETTES), S.palette)],
+  mirror:  [6, 14,  () => S.mirror = S.mirror && Math.random() < .5 ? 0 : other(MIRRORS, S.mirror)],
+  motion:  [5, 12,  () => { S.speed = some(.5, 2.2); S.trails = some(.2, .95); S.zoom = some(.8, 1.8); S.punch = some(.2, 1); }],
+  spin:    [7, 16,  () => S.spin = Math.random() < .4 ? 0 : some(.15, .8) * pickOne([-1, 1])],
+  retro:   [9, 20,  () => S.retro = S.retro !== 'off' && Math.random() < .6 ? 'off' : other(Object.keys(RETRO), S.retro)],
+  light:   [9, 20,  () => { S.glow = some(.2, 1.2); S.vivid = some(.8, 1.4); S.drift = some(.3, 4); S.grain = Math.random() < .7 ? 0 : some(.2, .7); }]
+};
+const timers = {};
+const wind = k => timers[k] = some(CHAOS[k][0], CHAOS[k][1]);
+function runChaos(dt) {
+  for (const k in CHAOS) timers[k] -= dt * S.pace;
+  const drop = dropNow && since > 4, due = drop ? ['scene', 'palette', 'mirror'] : Object.keys(CHAOS).filter(k => timers[k] <= 0 && (beatNow || timers[k] < -2 * S.pace)).slice(0, 2);
+  if (!due.length) return;
+  for (const k of due) { if (k === 'scene' && (moving || waiting)) continue; CHAOS[k][2](); wind(k); }
+  save(); mark();
+}
+function setChaos(on) {
+  if (on === S.chaos) return;
+  S.chaos = on;
+  if (on) {
+    store.set('before', look());                       // remember your own look, to bring it back later
+    for (const k in CHAOS) timers[k] = some(.5, 6);     // start quickly
+    timers.scene = 0;
+  } else { Object.assign(S, clean(store.get('before'), LOOK)); goTo(S.scene, true); thumbs(); }
+  save(); mark(); toast(on ? 'Super random' : 'Back to your own look');
+}
+for (const k in CHAOS) wind(k);
+
+function rotate(dt) {
+  if (!stopSource || newYear.party || newYear.rush > 1) return;   // no scene changes in the last minute
+  since += dt;
+  if (S.chaos) return runChaos(dt);
+  if (!S.auto) return;
+  const due = since >= S.every && (!S.onBeat || beatNow || since > S.every + 4);
+  if (due || (S.drops && dropNow && since > 8)) autoNext();
+}
+
+let undo = null;
+const look = () => structuredClone(Object.fromEntries(LOOK.map(k => [k, S[k]])));
+function wear(l, name) {
+  undo = look();
+  Object.assign(S, structuredClone(DEFAULTS_LOOK), clean(l, LOOK));
+  goTo(S.scene, true); refresh(); if (name) toast(name, true);
+}
+const DEFAULTS_LOOK = Object.fromEntries(LOOK.map(k => [k, DEFAULTS[k]]));
+function surprise() {
+  const r = (a, b) => a + Math.random() * (b - a);
+  wear({
+    scene: pickOne(SCENES.filter(s => s.id !== S.scene)).id, palette: pickOne(Object.keys(PALETTES).filter(p => p !== S.palette)), custom: S.custom,
+    speed: r(.5, 1.8), trails: r(.3, .9), spin: Math.random() < .5 ? 0 : r(-.5, .5), mirror: Math.random() < .55 ? 0 : pickOne(MIRRORS), zoom: r(.85, 1.5),
+    punch: r(.1, .9), drift: r(.3, 2.5), glow: r(.3, 1), vivid: 1, bright: S.bright, grain: 0, retro: S.retro
+  });
+  toast(sceneById(S.scene).name + ' in ' + PALETTES[S.palette][0].toLowerCase(), true);
+}
+
+/* ═════════════ 5. SETTINGS PANEL ═════════════ */
+
+// A tiny helper to build page elements. Text is always set as text, never as HTML.
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  for (const [k, v] of Object.entries(props.attrs || {})) e.setAttribute(k, v);
+  e.append(...kids);
+  return e;
+}
+const marks = [];                                // things to update when a setting changes from elsewhere
+const mark = () => marks.forEach(f => f());
+const change = (k, v) => { S[k] = v; save(); mark(); };
+
+function slider(k) {
+  const [label, min, max, by, text] = SLIDERS[k];
+  const input = el('input', { type: 'range', id: 's-' + k, min, max, step: by }), out = el('output', { attrs: { for: 's-' + k } });
+  const sync = () => {
+    input.value = S[k]; out.textContent = text(+S[k]); input.setAttribute('aria-valuetext', out.textContent);
+    input.style.setProperty('--at', (S[k] - min) / (max - min) * 100 + '%');
+  };
+  input.oninput = () => change(k, +input.value);
+  input.ondblclick = () => change(k, DEFAULTS[k]);
+  marks.push(sync);
+  return el('div', { className: 'slide' }, el('label', { htmlFor: 's-' + k, textContent: label }), out, input);
+}
+function check(k, label, after) {
+  const input = el('input', { type: 'checkbox', id: 's-' + k, onchange: () => { change(k, input.checked); after?.(); } });
+  marks.push(() => input.checked = S[k]);
+  return el('label', { className: 'check' }, label, input);
+}
+function choice(k, label, options, after) {
+  const row = el('div', { className: 'seg', attrs: { role: 'group', 'aria-label': label } }, ...options.map(([v, t]) => {
+    const b = el('button', { textContent: t, onclick: () => { change(k, v); after?.(); } });
+    marks.push(() => b.setAttribute('aria-pressed', S[k] === v));
+    return b;
+  }));
+  return el('div', { className: 'field' }, el('div', { textContent: label }), row);
+}
+const hint = t => el('p', { className: 'hint', textContent: t }), title = t => el('h3', { textContent: t });
+
+const TABS = {
+  Scenes: () => [
+    title('Super random'), hint('Keeps switching scenes, colours, mirrors, motion and oldschool styles on the beat. Switch it off to get your own look back.'),
+    el('button', { id: 'chaosBig', onclick: () => setChaos(!S.chaos) }), slider('pace'),
+    title('All scenes'),
+    hint('Tap a picture to show it. The tick decides whether it joins the rotation.'),
+    el('div', { className: 'scenes' }, ...SCENES.map(s => {
+      const b = el('button', { onclick: () => goTo(s.id) }, el('canvas', { id: 'thumb-' + s.id, width: 240, height: 150, attrs: { 'aria-hidden': 'true' } }), s.name);
+      const c = el('input', { type: 'checkbox', id: 'pool-' + s.id, attrs: { 'aria-label': s.name + ' in the rotation' }, onchange: () => change('pool', c.checked ? [...S.pool, s.id] : S.pool.filter(x => x !== s.id)) });
+      marks.push(() => { b.setAttribute('aria-pressed', S.scene === s.id); c.checked = S.pool.includes(s.id); });
+      return el('div', { className: 'scene' }, b, el('label', {}, c));
+    })),
+    title('Rotation'), check('auto', 'Change scenes by itself'), slider('every'), check('shuffle', 'Shuffle the order'), check('onBeat', 'Wait for a beat'),
+    check('drops', 'Also change on a big drop'), check('colours', 'Change colours too'), check('mirrors', 'Change mirrors too')
+  ],
+  Colours: () => [
+    el('div', { className: 'pals' }, ...[...Object.keys(PALETTES), 'custom'].map(id => {
+      const bar = el('i'), b = el('button', { onclick: () => { change('palette', id); thumbs(); } }, bar, id === 'custom' ? 'Your own' : PALETTES[id][0]);
+      marks.push(() => { b.setAttribute('aria-pressed', S.palette === id); bar.style.background = `linear-gradient(90deg, ${coloursOf(id).join()})`; });
+      return b;
+    })),
+    title('Mix your own'),
+    el('div', { className: 'three' }, ...[0, 1, 2].map(i => {
+      const c = el('input', { type: 'color', id: 'custom-' + i, attrs: { 'aria-label': 'Colour ' + (i + 1) }, oninput: () => { S.custom[i] = c.value; change('palette', 'custom'); }, onchange: () => thumbs() });
+      marks.push(() => c.value = S.custom[i]);
+      return c;
+    })),
+    slider('drift'), slider('vivid'), slider('bright'), check('boost', 'Stronger contrast for beamers'), slider('glow'), slider('grain')
+  ],
+  Motion: () => [
+    slider('speed'), slider('trails'), slider('punch'), slider('spin'), slider('zoom'),
+    choice('mirror', 'Mirrors', MIRRORS.map(m => [m, m ? String(m) : 'Off'])),
+    choice('quality', 'Picture quality', [['auto', 'Beamer'], ['sharp', 'Sharp'], ['fast', 'Fast']], () => { details = {}; resize(); decks = decks.map(d => { freeDeck(d); return deckFor(d.id); }); }),
+    hint('Beamer paints exactly 1280×720 or 1280×800, following the shape of your screen.'),
+    el('button', { textContent: 'Reset motion', onclick: () => { for (const k of ['speed', 'trails', 'punch', 'spin', 'zoom', 'mirror', 'quality']) S[k] = DEFAULTS[k]; angle = 0; save(); mark(); } })
+  ],
+  Sound: () => {
+    const select = el('select', { id: 'micList', onchange: () => { micId = select.value; startMic(); } });
+    const field = el('div', { className: 'field' }, el('label', { htmlFor: 'micList', textContent: 'Microphone or line-in' }), select);
+    listMics = async () => {
+      const all = (await navigator.mediaDevices?.enumerateDevices().catch(() => []) || []).filter(d => d.kind === 'audioinput' && d.deviceId);
+      select.replaceChildren(el('option', { value: '', textContent: 'Automatic' }), ...all.filter(d => d.deviceId !== 'default').map((d, i) => el('option', { value: d.deviceId, textContent: d.label || 'Microphone ' + (i + 1) })));
+      select.value = micId; field.hidden = !all.length;
+    };
+    listMics();
+    return [field, slider('sens'), slider('smooth'), title('Balance'), hint('Turn one down if it takes over the picture.'), slider('bassGain'), slider('midGain'), slider('trebleGain')];
+  },
+  Text: () => {
+    const t = el('input', { type: 'text', id: 'message', maxLength: 40, placeholder: 'Happy birthday, Sam', oninput: () => { S.text = t.value; save(); } });
+    const wish = el('input', { type: 'text', id: 'wish', maxLength: 40, oninput: () => { S.wish = wish.value; save(); } });
+    marks.push(() => { if (document.activeElement !== t) t.value = S.text; if (document.activeElement !== wish) wish.value = S.wish; });
+    return [el('div', { className: 'field' }, el('label', { htmlFor: 'message', textContent: 'Text on the screen' }), t), slider('textSize'), check('textBeat', 'Pulse with the beat'), check('names', 'Show scene names when they change'),
+      title('New Year countdown'), hint('A clock counts down to midnight, then fireworks fill the screen for two minutes. It uses this device’s own clock.'),
+      choice('count', 'Show the clock', [['off', 'Off'], ['minute', 'Last min'], ['hour', 'Last hour'], ['always', 'Always']]),
+      el('div', { className: 'field' }, el('label', { htmlFor: 'wish', textContent: 'Message at midnight' }), wish),
+      el('button', { className: 'main', textContent: 'Rehearse the last 15 seconds', onclick: rehearse })];
+  },
+  Looks: () => {
+    const name = el('input', { type: 'text', id: 'lookName', maxLength: 24, placeholder: 'Name this look', attrs: { 'aria-label': 'Name this look' } });
+    const list = el('div', { className: 'field' }), code = el('input', { type: 'text', id: 'code', placeholder: 'Paste a code here', attrs: { 'aria-label': 'Look code' } });
+    const mine = () => { const m = store.get('looks'); return Array.isArray(m) ? m.filter(x => x && typeof x.name === 'string') : []; };
+    const draw = () => list.replaceChildren(...mine().map((l, i) => el('div', { className: 'saved' },
+      el('button', { textContent: l.name, onclick: () => wear(l.look, l.name) }),
+      el('button', { textContent: 'Delete', attrs: { 'aria-label': 'Delete ' + l.name }, onclick: () => { store.set('looks', mine().filter((_, k) => k !== i)); draw(); } }))));
+    draw();
+    return [
+      title('Oldschool computer'), hint('Works on every scene, and gives the menus a 90s look. Shortcut: O.'),
+      el('div', { className: 'pals' }, ...Object.entries(RETRO).map(([k, n]) => {
+        const b = el('button', { textContent: n, onclick: () => change('retro', k) });
+        marks.push(() => b.setAttribute('aria-pressed', S.retro === k));
+        return b;
+      })),
+      title('Ready-made'), el('div', { className: 'pals' }, ...Object.entries(LOOKS).map(([n, l]) => el('button', { onclick: () => wear(l, n) },
+        el('i', { style: `background:linear-gradient(90deg,${coloursOf(l.palette || 'ember').join()})` }), n))),
+      title('Your looks'), list, name,
+      el('button', { className: 'main', textContent: 'Save this look', onclick: () => { const all = mine(); all.push({ name: name.value.trim() || 'Look ' + (all.length + 1), look: look() }); store.set('looks', all); name.value = ''; draw(); toast(mine().length === all.length ? 'Saved' : 'This browser blocks saving', true); } }),
+      title('Move a look to another device'), hint('Make a look on your phone, copy its code and paste it on the laptop.'),
+      el('button', { textContent: 'Copy code', onclick: async () => { code.value = btoa(JSON.stringify(look())); try { await navigator.clipboard.writeText(code.value); toast('Code copied', true); } catch { code.select(); toast('Select the code and copy it', true); } } }),
+      code,
+      el('button', { textContent: 'Use pasted code', onclick: () => { try { const l = clean(JSON.parse(atob(code.value.trim())), LOOK); if (!l.scene) throw 0; wear(l, 'Look loaded'); } catch { toast('That code isn’t complete', true); } } }),
+      title('Shortcuts'),
+      el('dl', {}, ...[['← →', 'Previous or next scene'], ['↑ ↓', 'Change colours'], ['R', 'Surprise me'], ['X', 'Super random on or off'], ['Z', 'Back to the look before'], ['A', 'Rotation on or off'], ['M', 'Next mirror'], ['O', 'Next oldschool look'], ['B', 'Fade to black and back'], ['S', 'Settings'], ['F', 'Full screen'], ['W', 'Beamer window'], ['Space', 'Pause a music file'], ['Swipe', 'Change scene on a phone'], ['Double tap', 'Surprise me']]
+        .flatMap(([k, t]) => [el('dt', { textContent: k }), el('dd', { textContent: t })]))
+    ];
+  }
+};
+let listMics = () => {}, built = false;
+const thumbs = () => { if (gl && !$('panel').hidden) thumbQueue = SCENES.map(s => s.id); };
+marks.push(() => { const b = $('chaosBig'); if (b) { b.textContent = S.chaos ? 'Stop super random' : 'Start super random'; b.className = S.chaos ? '' : 'main'; } });
+const refresh = () => { save(); mark(); thumbs(); };
+
+function openTab(name) {
+  for (const b of $('tabs').children) { const on = b.textContent === name; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; $('tab-' + b.textContent).hidden = !on; if (on) b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+  $('body').scrollTop = 0;
+}
+function panel(open) {
+  if (stage) open = !!stopSource;                 // on the control screen the settings always stay open
+  $('panel').hidden = !open; $('bar').hidden = (open && !stage) || !stopSource;
+  if (open && !built) {
+    built = true;
+    for (const [n, make] of Object.entries(TABS)) {
+      $('tabs').append(el('button', { textContent: n, id: 'for-' + n, onclick: () => openTab(n), attrs: { role: 'tab', 'aria-controls': 'tab-' + n } }));
+      $('body').append(el('div', { className: 'tab', id: 'tab-' + n, attrs: { role: 'tabpanel', 'aria-labelledby': 'for-' + n } }, ...make()));
+    }
+    $('tabs').onkeydown = e => {
+      const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!by) return;
+      const all = [...$('tabs').children], to = all[(all.indexOf(document.activeElement) + by + all.length) % all.length];
+      openTab(to.textContent); to.focus();
+    };
+    openTab('Scenes');
+  }
+  if (open) { listMics(); refresh(); if (!stage) $('close').focus({ focusVisible: false }); } else { thumbQueue = []; $('open').focus({ focusVisible: false }); $('open').blur(); }
+  wake();
+}
+
+/* ═════════════ BEAMER WINDOW ═════════════
+   A second, empty window with nothing but the picture. This window keeps the sound, the settings and a preview. */
+function openStage() {
+  if (stage) return closeStage();
+  const w = window.open('', 'visual-beamer', 'popup,width=960,height=540');
+  if (!w) return toast('Allow pop-ups for this page, then try again');
+  const d = w.document;
+  d.title = 'Beamer';
+  d.head.replaceChildren(); d.body.replaceChildren();
+  const css = d.createElement('style'), view = d.createElement('canvas'), tip = d.createElement('div');
+  css.textContent = `html, body { height: 100%; margin: 0; background: #000; overflow: hidden }
+    canvas { display: block; width: 100%; height: 100% }
+    div { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; padding: 6vw; background: #000a; color: #fff6ec; cursor: pointer; font: 600 clamp(22px, 4vw, 44px)/1.3 "Avenir Next", "Segoe UI", system-ui, sans-serif }
+    small { display: block; margin-top: .5em; font-size: .55em; font-weight: 400 }
+    :fullscreen div { display: none } :fullscreen, :fullscreen * { cursor: none }`;
+  const more = d.createElement('small');
+  more.textContent = 'Click here for full screen. Esc brings this window back.';
+  tip.append('Drag this window to the beamer', more);
+  d.head.append(css); d.body.append(view, tip);
+  stage = w; stageView = view.getContext('2d', { alpha: false });
+
+  const full = () => (d.fullscreenElement ? d.exitFullscreen() : d.documentElement.requestFullscreen()).catch(() => {});
+  d.body.onclick = () => { if (!d.fullscreenElement) full(); };
+  w.addEventListener('keydown', e => { if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey) full(); else if (e.key !== 'Escape') onKey(e); });
+  w.addEventListener('resize', resize);
+  w.addEventListener('pagehide', () => { if (stage === w) closeStage(); });
+  w.navigator.wakeLock?.request('screen').catch(() => {});
+  document.body.classList.add('split');
+  document.exitFullscreen?.().catch(() => {});
+  if (stopSource) panel(true);
+  resize(); mark(); wake(); placeStage(w, tip);
+}
+/* If the browser allows it, put the window on the beamer straight away. */
+async function placeStage(w, tip) {
+  if (window.screen.isExtended === false) return toast('No second screen found. Set your laptop to “Extend”.', 6000);
+  try {
+    const all = await window.getScreenDetails(), other = all.screens.find(x => x !== all.currentScreen);
+    if (!other || w.closed) return;
+    w.moveTo(other.availLeft, other.availTop); w.resizeTo(other.availWidth, other.availHeight);
+    tip.firstChild.data = 'Ready on the beamer';
+  } catch {}                                      // not allowed or not supported: dragging works too
+}
+function closeStage() {
+  const w = stage; stage = stageView = null;
+  if (w && !w.closed) w.close();
+  document.body.classList.remove('split');
+  $('panel').hidden = true; thumbQueue = []; $('bar').hidden = !stopSource;
+  resize(); mark(); wake(); nextFrame();
+}
+addEventListener('pagehide', () => stage?.close());
+
+/* ═════════════ 6. BUTTONS, KEYS AND TOUCH ═════════════ */
+
+const say = text => $('note').textContent = text;
+let toastTimer, hideTimer, awake;
+function toast(text, stay) {
+  $('toast').textContent = text; $('toast').classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), stay > 1 ? stay : 1800);
+}
+function wake() {                       // show the controls, then hide them again after 3 seconds
+  document.body.classList.remove('quiet');
+  clearTimeout(hideTimer);
+  if (stopSource && $('panel').hidden && !stage) hideTimer = setTimeout(() => document.body.classList.add('quiet'), 3000);
+}
+async function keepScreenOn() {         // so the beamer doesn't go dark halfway through a song
+  try { awake = await navigator.wakeLock?.request('screen'); } catch {}
+}
+function begin() {
+  forget(); since = 0; lastBeat = 0;
+  say(''); $('start').hidden = true; $('bar').hidden = false; $('now').textContent = sceneById(S.scene).name;
+  if (stage) panel(true);
+  wake(); keepScreenOn(); listMics();
+}
+function stop() {
+  if (newYear.before) Object.assign(S, newYear.before);
+  newYear.shift = 0; newYear.party = newYear.close = false; newYear.before = null;
+  shut(); awake?.release().catch(() => {}); awake = null; blackout = false;
+  $('panel').hidden = true; thumbQueue = [];
+  $('start').hidden = false; $('bar').hidden = true; wake();
+}
+async function fullScreen() {
+  try { document.fullscreenElement ? await document.exitFullscreen() : await document.documentElement.requestFullscreen(); }
+  catch { $('full').hidden = true; }
+}
+const toggleBlack = () => { blackout = !blackout; mark(); if (stage) toast(blackout ? 'Beamer is black' : 'Beamer is back'); };
+const canStage = self === top && !matchMedia('(pointer: coarse)').matches;    // needs a real second window: laptops only
+marks.push(() => { $('dark').setAttribute('aria-pressed', blackout); $('beamer').textContent = stage ? 'Close beamer' : 'Beamer window'; });
+const toggleAuto = () => {
+  if (S.chaos) return setChaos(false);
+  change('auto', !S.auto); since = 0; toast(S.auto ? 'Rotation on' : 'Rotation off'); };
+const nextPalette = by => { const all = Object.keys(PALETTES), i = all.indexOf(S.palette); change('palette', all[(i + by + all.length) % all.length]); thumbs(); toast(PALETTES[S.palette][0]); };
+marks.push(() => document.body.classList.toggle('retro', S.retro !== 'off' && !S.chaos));
+marks.push(() => { $('auto').setAttribute('aria-pressed', S.auto && !S.chaos); $('chaos').setAttribute('aria-pressed', S.chaos); $('now').textContent = sceneById(S.scene).name; });
+
+$('mic').onclick = () => { micId = ''; startMic(); };
+$('computer').onclick = startComputer;
+$('pick').onclick = () => $('files').click();
+$('files').onchange = e => { startFiles(e.target.files); e.target.value = ''; };
+$('demo').onclick = startDemo;
+$('stop').onclick = stop; $('full').onclick = fullScreen; $('auto').onclick = toggleAuto; $('surprise').onclick = surprise; $('beamer').onclick = openStage; $('beamer').hidden = !canStage; $('dark').onclick = toggleBlack; $('chaos').onclick = () => setChaos(!S.chaos);
+$('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
+$('open').onclick = () => panel($('panel').hidden); $('close').onclick = () => panel(false);
+$('full').hidden = !document.fullscreenEnabled;                                      // iPhones don't offer this
+$('computer').hidden = !navigator.mediaDevices?.getDisplayMedia || self !== top || matchMedia('(pointer: coarse)').matches;   // laptops only
+
+const KEYS = {
+  arrowright: () => step(1), arrowleft: () => step(-1), arrowup: () => nextPalette(1), arrowdown: () => nextPalette(-1), r: surprise, x: () => setChaos(!S.chaos), a: toggleAuto,
+  z: () => { if (undo) wear(undo, 'Back to ' + sceneById(undo.scene).name); }, b: toggleBlack, s: () => panel($('panel').hidden),
+  m: () => { change('mirror', MIRRORS[(MIRRORS.indexOf(S.mirror) + 1) % MIRRORS.length]); toast(S.mirror ? S.mirror + ' mirrors' : 'Mirrors off'); },
+  o: () => { const all = Object.keys(RETRO); change('retro', all[(all.indexOf(S.retro) + 1) % all.length]); toast(S.retro === 'off' ? 'Oldschool off' : RETRO[S.retro]); },
+  ' ': () => pauseSource?.()
+};
+addEventListener('keydown', onKey);
+function onKey(e) {
+  const key = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (key === 'escape' && !$('panel').hidden) return panel(false);
+  if (e.target.closest?.('input, select, #tabs') || (key === ' ' && e.target.closest?.('button'))) return;
+  if (key === 'f' && document.fullscreenEnabled && !stage) return fullScreen();
+  if (key === 'w' && canStage) return openStage();
+  if (!stopSource || !KEYS[key]) { wake(); return; }
+  e.preventDefault(); KEYS[key]();
+  if (key === 's') wake();                       // other shortcuts keep the controls hidden: the audience sees only the picture
+}
+for (const e of ['pointermove', 'pointerdown']) addEventListener(e, wake);
+
+let down = null, lastTap = 0;
+canvas.onpointerdown = e => down = { x: e.clientX, y: e.clientY };
+canvas.onpointerup = e => {
+  if (!down || !stopSource) return;
+  const dx = e.clientX - down.x, dy = e.clientY - down.y; down = null;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) return step(dx < 0 ? 1 : -1);
+  if (Math.hypot(dx, dy) > 12) return;
+  if (e.timeStamp - lastTap < 320) { surprise(); lastTap = 0; } else lastTap = e.timeStamp;
+};
+canvas.onpointercancel = () => down = null;
+
+addEventListener('resize', resize);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && stopSource) { audio.resume(); keepScreenOn(); } });
+canvas.addEventListener('webglcontextlost', e => e.preventDefault());
+canvas.addEventListener('webglcontextrestored', setup);
+
+try {
+  if (!setup()) say('This browser can’t show the visuals because WebGL is switched off.');
+  else {                                         // prepare the other scenes one by one in the background
+    const rest = SCENES.map(s => s.id);
+    const more = () => { if (gl.isContextLost()) return; const id = rest.shift(); if (id) { sceneProgram(id); setTimeout(more, 120); } };
+    setTimeout(more, 600);
+  }
+} catch (e) { gl = null; console.error(e); say('The visuals couldn’t start on this device.'); }
+mark();
+nextFrame();
+
+/* Installable and offline: when this page is on its own https address, sw.js keeps a copy on the device. */
+if (/^http/.test(location.protocol) && self === top && 'serviceWorker' in navigator && !/claude/.test(location.hostname)) {
+  document.head.append(el('link', { rel: 'manifest', href: 'manifest.webmanifest' }), el('link', { rel: 'apple-touch-icon', href: 'icon.png' }));
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+}
+</script>
+</body>
+</html>

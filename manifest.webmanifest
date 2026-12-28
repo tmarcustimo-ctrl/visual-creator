@@ -1,0 +1,2 @@
+{ "name": "Visual creator", "short_name": "Visuals", "start_url": "./", "scope": "./", "display": "fullscreen", "background_color": "#050607", "theme_color": "#050607",
+  "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }] }
