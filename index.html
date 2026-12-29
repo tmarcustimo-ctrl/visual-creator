@@ -620,25 +620,21 @@ varying vec2 uv;
 uniform sampler2D texA, texB, textTex;
 uniform vec2 size;
 uniform vec3 c0, c1;
-uniform float blend, wipe, angle, mirror, zoom, kick, bright, glow, vivid, grain, boost, seed, words, wordSize, black, time, matte;      // matte = 1 for flat art: no glow, no dark corners, exact colours
+uniform float blend, wipe, angle, mirror, zoom, kick, bright, glow, vivid, grain, boost, seed, words, wordSize, black, time, matte, plainA, plainB;      // matte = 1 for flat art: no glow, no dark corners, exact colours
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
   return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + 1.), f.x), f.y);
 }
 float part;
-vec3 get(vec2 u) {
-  u = 1. - abs(1. - mod(u, 2.));                 // past the edge the picture continues mirrored: never a hard border
+vec3 get(vec2 u, vec2 v) {
+  u = 1. - abs(1. - mod(u, 2.)); v = 1. - abs(1. - mod(v, 2.));   // past the edge the picture continues mirrored: never a hard border
   if (part <= 0.) return texture2D(texA, u).rgb;
-  if (part >= 1.) return texture2D(texB, u).rgb;
-  return mix(texture2D(texA, u).rgb, texture2D(texB, u).rgb, part);
+  if (part >= 1.) return texture2D(texB, v).rgb;
+  return mix(texture2D(texA, u).rgb, texture2D(texB, v).rgb, part);
 }
-void main() {
-  float s = min(size.x, size.y); vec2 fit = s / size, q = (uv - .5) / fit;
-  // Three ways to go from one scene to the next
-  float order = wipe < .5 ? .5 : wipe < 1.5 ? length(q) * .95 : noise(q * 4.) * .65 + noise(q * 11.) * .35;
-  part = wipe < .5 ? blend : smoothstep(0., .25, blend * 1.25 - order);
-
+/* Zoom, rotation, beat kick and mirrors. Only for the music scenes: figures skip this and always stand upright and whole. */
+vec2 bend(vec2 q) {
   vec2 p = q / (zoom * (1. + kick));
   float c = cos(angle), n = sin(angle); p = mat2(c, -n, n, c) * p;
   if (mirror > 1.) {
@@ -646,12 +642,22 @@ void main() {
     a = abs(mod(a + seg, seg * 2.) - seg) + time * .05;
     p = r * vec2(cos(a), sin(a)) + .10 * vec2(sin(time * .13), cos(time * .17));
   }
-  vec2 u = p * fit + .5;
-  vec3 col = get(u);
+  return p;
+}
+void main() {
+  float s = min(size.x, size.y); vec2 fit = s / size, q = (uv - .5) / fit;
+  // Three ways to go from one scene to the next
+  float order = wipe < .5 ? .5 : wipe < 1.5 ? length(q) * .95 : noise(q * 4.) * .65 + noise(q * 11.) * .35;
+  part = wipe < .5 ? blend : smoothstep(0., .25, blend * 1.25 - order);
+
+  vec2 u = q * fit + .5, v = u;                    // u for the first picture, v for the second
+  if (plainA < .5) u = bend(q) * fit + .5;
+  if (plainB < .5) v = bend(q) * fit + .5;
+  vec3 col = get(u, v);
   float shine = glow * (1. - matte);
   if (shine > 0.) {
     vec3 g = vec3(0.);
-    for (int i = 0; i < 12; i++) { float k = float(i), a = k * 2.39996; g += get(u + vec2(cos(a), sin(a)) * (.006 + .0035 * k) * fit); }
+    for (int i = 0; i < 12; i++) { float k = float(i), a = k * 2.39996; vec2 o = vec2(cos(a), sin(a)) * (.006 + .0035 * k) * fit; g += get(u + o, v + o); }
     col += g / 12. * shine * 1.1;
   }
   col = mix(1. - exp(-col * 1.5 * bright), min(col * bright, 1.), matte);
@@ -798,16 +804,25 @@ function useStream(stream, lost) {
   openAudio();
   audio.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(analyser);  // not to the speakers: no squeal
   stopSource = () => stream.getTracks().forEach(t => t.stop());
-  stream.getTracks().forEach(t => t.onended = () => { stop(); say(lost); });
+  stream.getTracks().forEach(t => t.onended = () => { if (lost) { stop(); say(lost); } else micAgain(stopSource); });
   begin();
 }
 
+/* The microphone dropped out, for example because a cable came loose. Keep the picture going and keep trying. */
+function micAgain(was) {
+  toast('Microphone lost, trying again', 4000); micId = '';
+  const retry = async () => {
+    if (stopSource !== was) return;                // you pressed stop, or chose another sound
+    try { const stream = await navigator.mediaDevices.getUserMedia({ audio: RAW }); if (stopSource !== was) return stream.getTracks().forEach(t => t.stop()); useStream(stream, null); toast('Microphone is back'); } catch { setTimeout(retry, 3000); }
+  };
+  setTimeout(retry, 1000);
+}
 async function startMic() {
   if (!navigator.mediaDevices?.getUserMedia)
     return say('This browser only allows the microphone on a secure (https) page.');
   $('mic').disabled = true;
   try {
-    useStream(await navigator.mediaDevices.getUserMedia({ audio: { ...RAW, ...(micId && { deviceId: { exact: micId } }) } }), 'The microphone was disconnected.');
+    useStream(await navigator.mediaDevices.getUserMedia({ audio: { ...RAW, ...(micId && { deviceId: { exact: micId } }) } }), null);
   } catch (e) {
     micId = '';
     if (audio) return toast('That microphone could not be opened');
@@ -2080,7 +2095,11 @@ function draw(c, id = S.art) {
 }
 function send(c) {
   c.tex ??= texture(2, 2, gl.RGBA, null); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, c.tex);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c.canvas); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  const { width, height } = c.canvas;
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  if (c.sent === width + 'x' + height) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, c.canvas);      // same size: reuse the memory
+  else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c.canvas); c.sent = width + 'x' + height; }
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
 }
 /* Called once per frame, before the scenes are painted. */
 function hear(dt, speed, stage) {
@@ -2096,9 +2115,12 @@ function hear(dt, speed, stage) {
   if (!analyser) gaps = [];
   const go = dropNow || (pressed && real >= pressed), hit = beats !== counted; counted = beats; if (go) pressed = 0;
   for (const d of stage) if (d.art) {
-    fit(d.art, d.w, d.h); const m = d.art.move; if (go) m.drop(); else if (hit) m.beat(beatNow ? bands.bass.raw : .5);
-    const t0 = performance.now(); for (d.art.owed += dt * rate; d.art.owed >= STEP; d.art.owed -= STEP) m.step(STEP);
-    d.art.due += dt * (slow > 20 ? 14 : DRAWINGS); if (d.art.due >= 1) { d.art.due %= 1; draw(d.art); send(d.art); slow += (performance.now() - t0 - slow) * .05; }
+    const c = d.art, t0 = performance.now();
+    try {
+      fit(c, d.w, d.h); if (go) c.move.drop(); else if (hit) c.move.beat(beatNow ? bands.bass.raw : .5);
+      for (c.owed += dt * rate; c.owed >= STEP; c.owed -= STEP) c.move.step(STEP);
+      c.due += dt * (slow > 20 ? 14 : DRAWINGS); if (c.due >= 1) { c.due %= 1; draw(c); send(c); slow += (performance.now() - t0 - slow) * .05; }
+    } catch (e) { console.error(e); c.owed = 0; c.move.grow(c.w, c.h); }        // a figure tripped: start it again, the show goes on
   }
   return go;
 }
@@ -2110,7 +2132,7 @@ function still(id, W, H) {
   posing = false; [bass.value, mid.value, energy, rate] = keep;
   return c.canvas;
 }
-return { figure, hear, still, styles: STYLES, lost() { for (const id in cast) cast[id].tex = null; }, press() { if (!pressed) pressed = real + 2; }, redraw() { for (const id in cast) cast[id].due = 1; } };
+return { figure, hear, still, styles: STYLES, lost() { for (const id in cast) { cast[id].tex = null; cast[id].sent = ''; cast[id].due = 1; } }, press() { if (!pressed) pressed = real + 2; }, redraw() { for (const id in cast) cast[id].due = 1; } };
 })();
 
 /* ═════════════ NEW YEAR ═════════════
@@ -2169,7 +2191,7 @@ function drawThumb() {
   const w = Math.min(240, canvas.width), h = Math.min(150, canvas.height), deck = makeDeck(w, h), colours = tints(coloursOf(S.palette).map(toRGB));
   deck.id = id;
   for (let i = 0; i < 26; i++) advance(deck, sample, { ...colours, time: 14 + i * .05, ride: 9 + i * .06, step60: 2, bass: .55, mid: .5, treble: .5, level: .5, pulse: .75 * .93 ** i, beats: 4, seed: i, trails: .6, head: 100, hue: 0, party: 0, fill: .5 });
-  paint(show, null, w, h, { texA: deck.images[0].tex, texB: deck.images[0].tex, textTex }, { c0: colours.c0, c1: colours.c1, blend: 0, wipe: 0, angle: 0, mirror: 0, zoom: 1, kick: 0, bright: 1.1, glow: .5, vivid: 1, grain: 0, boost: 0, matte: 0, seed: 1, words: 0, wordSize: 1, black: 0, time: 0 });
+  paint(show, null, w, h, { texA: deck.images[0].tex, texB: deck.images[0].tex, textTex }, { c0: colours.c0, c1: colours.c1, blend: 0, wipe: 0, angle: 0, mirror: 0, zoom: 1, kick: 0, bright: 1.1, glow: .5, vivid: 1, grain: 0, boost: 0, matte: 0, plainA: 0, plainB: 0, seed: 1, words: 0, wordSize: 1, black: 0, time: 0 });
   to.width = w; to.height = h;
   to.getContext('2d').drawImage(canvas, 0, canvas.height - h, w, h, 0, 0, w, h);
   freeDeck(deck);
@@ -2235,7 +2257,12 @@ function frame(ms) {
     blend = 0; wipe = calm.matches ? 0 : Math.floor(Math.random() * 3); moving = true;
   }
   if (ART.hear(dt, step / dt, decks) && sceneById(S.scene).art && !S.chaos) newStyle();
-  for (const d of decks) advance(d, shared, values);
+  for (const [i, d] of decks.entries()) try { advance(d, shared, values); } catch (e) {     // this device can't paint this scene: skip it from now on
+    if (gl.isContextLost()) return;
+    console.error(d.id, e); broken.add(d.id); const id = pool().find(x => x !== d.id && programs[x]?.ok) || 'halo';
+    if (d.id === id) throw e;
+    freeDeck(d); decks[i] = deckFor(id); if (S.scene === d.id) { S.scene = id; mark(); }
+  }
   if (moving) {
     blend += dt / 1.8;
     if (blend >= 1) { freeDeck(decks.shift()); blend = 0; moving = false; steady = 0; }
@@ -2244,7 +2271,7 @@ function frame(ms) {
   if (retro) { old.check(); screen ??= makeDeck(canvas.width, canvas.height); }
   const fade = blend * blend * (3 - 2 * blend), matte = mixArt(decks[0], decks[1] || decks[0], fade);
   paint(show, retro ? screen.images[0].fb : null, canvas.width, canvas.height, { texA: decks[0].images[0].tex, texB: (decks[1] || decks[0]).images[0].tex, textTex }, {
-    c0: tint[0], c1: tint[1], blend: fade, matte, wipe, angle, mirror: S.mirror, zoom: live.zoom, kick: pulse * pulse * S.punch * (.10 - .07 * matte) * gentle * Math.min(haste, 1.8),
+    c0: tint[0], c1: tint[1], blend: fade, matte, plainA: decks[0].art ? 1 : 0, plainB: (decks[1] || decks[0]).art ? 1 : 0, wipe, angle, mirror: S.mirror, zoom: live.zoom, kick: pulse * pulse * S.punch * .10 * gentle * Math.min(haste, 1.8),
     bright: S.bright, glow: live.glow, vivid: live.vivid, grain: S.grain, boost: S.boost ? 1 : 0, seed, black, time,
     words: drawn !== '|' && stopSource ? (S.textBeat && !newYear.close ? .72 + .28 * Math.max(pulse, bass) : 1) : 0,
     wordSize: newYear.size * canvas.width / Math.min(canvas.width, canvas.height)
@@ -2275,6 +2302,7 @@ function tuneDetail(real) {
 
 /* ═════════════ 4. ROTATION: THE SHOW RUNS ITSELF ═════════════ */
 
+const broken = new Set();                         // scenes this device can't paint are skipped
 let bag = [];
 function goTo(id, quietly) {
   S.scene = id; since = 0; save();
@@ -2284,7 +2312,8 @@ function goTo(id, quietly) {
   if (S.names && !quietly && stopSource) toast(sceneById(id).name);
   mark();
 }
-const pool = () => S.pool.length ? SCENES.filter(s => S.pool.includes(s.id)).map(s => s.id) : SCENES.map(s => s.id);
+const ofKind = () => SCENES.filter(s => !broken.has(s.id));
+const pool = () => { const all = ofKind(), ticked = all.filter(s => S.pool.includes(s.id)); return (ticked.length ? ticked : all).map(s => s.id); };
 function step(by) {
   const list = pool(), at = list.indexOf(S.scene);
   goTo(list[at < 0 ? 0 : (at + by + list.length) % list.length]);
@@ -2363,7 +2392,7 @@ const DEFAULTS_LOOK = Object.fromEntries(LOOK.map(k => [k, DEFAULTS[k]]));
 function surprise() {
   const r = (a, b) => a + Math.random() * (b - a);
   wear({
-    scene: pickOne(SCENES.filter(s => s.id !== S.scene)).id, palette: pickOne(Object.keys(PALETTES).filter(p => p !== S.palette)), custom: S.custom,
+    scene: pickOne(ofKind().filter(s => s.id !== S.scene)).id, palette: pickOne(Object.keys(PALETTES).filter(p => p !== S.palette)), custom: S.custom,
     speed: r(.5, 1.8), trails: r(.3, .9), spin: Math.random() < .5 ? 0 : r(-.5, .5), mirror: Math.random() < .55 ? 0 : pickOne(MIRRORS), zoom: r(.85, 1.5),
     punch: r(.1, .9), drift: r(.3, 2.5), glow: r(.3, 1), vivid: 1, bright: S.bright, grain: 0, retro: S.retro, art: other(ARTS, S.art), tint: Math.random() < .3
   });
@@ -2444,13 +2473,13 @@ const TABS = {
   ],
   Colours: () => [
     el('div', { className: 'pals' }, ...[...Object.keys(PALETTES), 'custom'].map(id => {
-      const bar = el('i'), b = el('button', { onclick: () => { change('palette', id); thumbs(); } }, bar, id === 'custom' ? 'Your own' : PALETTES[id][0]);
+      const bar = el('i'), b = el('button', { onclick: () => { change('palette', id); thumbs(true); } }, bar, id === 'custom' ? 'Your own' : PALETTES[id][0]);
       marks.push(() => { b.setAttribute('aria-pressed', S.palette === id); bar.style.background = `linear-gradient(90deg, ${coloursOf(id).join()})`; });
       return b;
     })),
     title('Mix your own'),
     el('div', { className: 'three' }, ...[0, 1, 2].map(i => {
-      const c = el('input', { type: 'color', id: 'custom-' + i, attrs: { 'aria-label': 'Colour ' + (i + 1) }, oninput: () => { S.custom[i] = c.value; change('palette', 'custom'); }, onchange: () => thumbs() });
+      const c = el('input', { type: 'color', id: 'custom-' + i, attrs: { 'aria-label': 'Colour ' + (i + 1) }, oninput: () => { S.custom[i] = c.value; change('palette', 'custom'); }, onchange: () => thumbs(true) });
       marks.push(() => c.value = S.custom[i]);
       return c;
     })),
@@ -2460,6 +2489,7 @@ const TABS = {
     dial('busy', 'How fast everything moves.'), dial('fill', 'How much there is to see: more lines, stars, tiles or sparks.'),
     hint('At 50% a scene looks the way it was designed. Super random always uses both, also when they are switched off here.'),
     title('Fine-tuning'),
+    hint('Mirrors, rotation, zoom, beat kick and trails are for the music scenes. The art figures always stay upright and whole.'),
     slider('speed'), slider('trails'), slider('punch'), slider('spin'), slider('zoom'),
     choice('mirror', 'Mirrors', MIRRORS.map(m => [m, m ? String(m) : 'Off'])),
     choice('quality', 'Picture quality', [['auto', 'Beamer'], ['sharp', 'Sharp'], ['fast', 'Fast']], () => { details = {}; resize(); decks = decks.map(d => { freeDeck(d); return deckFor(d.id); }); }),
@@ -2517,7 +2547,7 @@ const TABS = {
   }
 };
 let listMics = () => {}, built = false;
-const thumbs = () => { if (gl && !$('panel').hidden) thumbQueue = SCENES.map(s => s.id); };
+const thumbs = colourOnly => { if (gl && !$('panel').hidden) thumbQueue = SCENES.filter(s => !(colourOnly && s.art && !S.tint)).map(s => s.id); };
 marks.push(() => { const b = $('chaosBig'); if (b) { b.textContent = S.chaos ? 'Stop super random' : 'Start super random'; b.className = S.chaos ? '' : 'main'; } });
 const refresh = () => { save(); mark(); thumbs(); };
 
@@ -2571,7 +2601,8 @@ function openStage() {
   w.addEventListener('keydown', e => { if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey) full(); else if (e.key !== 'Escape') onKey(e); });
   w.addEventListener('resize', resize);
   w.addEventListener('pagehide', () => { if (stage === w) closeStage(); });
-  w.navigator.wakeLock?.request('screen').catch(() => {});
+  const stayOn = () => { if (!d.hidden) w.navigator.wakeLock?.request('screen').catch(() => {}); };
+  stayOn(); d.addEventListener('visibilitychange', stayOn);
   document.body.classList.add('split');
   document.exitFullscreen?.().catch(() => {});
   if (stopSource) panel(true);
@@ -2595,6 +2626,7 @@ function closeStage() {
   resize(); mark(); wake(); nextFrame();
 }
 addEventListener('pagehide', () => stage?.close());
+addEventListener('beforeunload', e => { if (stage && stopSource) e.preventDefault(); });     // ask first: a wrong key shouldn't end the party
 
 /* ═════════════ 6. BUTTONS, KEYS AND TOUCH ═════════════ */
 
@@ -2612,6 +2644,12 @@ function wake() {                       // show the controls, then hide them aga
 async function keepScreenOn() {         // so the beamer doesn't go dark halfway through a song
   try { awake = await navigator.wakeLock?.request('screen'); } catch {}
 }
+/* Every few seconds: is the sound still running, and will the screen stay on? Devices sometimes pause either by themselves. */
+setInterval(() => {
+  if (!stopSource || document.hidden) return;
+  if (audio && audio.state !== 'running' && audio.state !== 'closed') audio.resume().catch(() => {});
+  if (awake?.released) keepScreenOn();
+}, 3000);
 function begin() {
   forget(); since = 0; lastBeat = 0;
   say(''); $('start').hidden = true; $('bar').hidden = false; $('now').textContent = sceneById(S.scene).name;
@@ -2635,7 +2673,7 @@ marks.push(() => { $('dark').setAttribute('aria-pressed', blackout); $('beamer')
 const toggleAuto = () => {
   if (S.chaos) return setChaos(false);
   change('auto', !S.auto); since = 0; toast(S.auto ? 'Rotation on' : 'Rotation off'); };
-const nextPalette = by => { const all = Object.keys(PALETTES), i = all.indexOf(S.palette); change('palette', all[(i + by + all.length) % all.length]); thumbs(); toast(PALETTES[S.palette][0]); };
+const nextPalette = by => { const all = Object.keys(PALETTES), i = all.indexOf(S.palette); change('palette', all[(i + by + all.length) % all.length]); thumbs(true); toast(PALETTES[S.palette][0]); };
 marks.push(() => document.body.classList.toggle('retro', S.retro !== 'off' && !S.chaos));
 marks.push(() => { $('auto').setAttribute('aria-pressed', S.auto && !S.chaos); $('chaos').setAttribute('aria-pressed', S.chaos); $('now').textContent = sceneById(S.scene).name; });
 
@@ -2653,7 +2691,7 @@ $('computer').hidden = !navigator.mediaDevices?.getDisplayMedia || self !== top 
 const KEYS = {
   arrowright: () => step(1), arrowleft: () => step(-1), arrowup: () => nextPalette(1), arrowdown: () => nextPalette(-1), r: surprise, x: () => setChaos(!S.chaos), a: toggleAuto,
   z: () => { if (undo) wear(undo, 'Back to ' + sceneById(undo.scene).name); }, b: toggleBlack, s: () => panel($('panel').hidden),
-  m: () => { change('mirror', MIRRORS[(MIRRORS.indexOf(S.mirror) + 1) % MIRRORS.length]); toast(S.mirror ? S.mirror + ' mirrors' : 'Mirrors off'); },
+  m: () => { change('mirror', MIRRORS[(MIRRORS.indexOf(S.mirror) + 1) % MIRRORS.length]); toast((S.mirror ? S.mirror + ' mirrors' : 'Mirrors off') + (sceneById(S.scene).art ? ', for the music scenes' : '')); },
   o: () => { const all = Object.keys(RETRO); change('retro', all[(all.indexOf(S.retro) + 1) % all.length]); toast(S.retro === 'off' ? 'Oldschool off' : RETRO[S.retro]); },
   p: () => { newStyle(true); restyle(); toast('Style: ' + ART.styles[S.art].name); }, d: () => pressDrop(),
   1: () => flip('busy'), 2: () => flip('fill'),
@@ -2668,6 +2706,7 @@ function onKey(e) {
   if (key === 'f' && document.fullscreenEnabled && !stage) return fullScreen();
   if (key === 'w' && canStage) return openStage();
   if (!stopSource || !KEYS[key]) { wake(); return; }
+  if (e.repeat && !key.startsWith('arrow')) return e.preventDefault();      // holding a key down counts once
   e.preventDefault(); KEYS[key]();
   if (key === 's') wake();                       // other shortcuts keep the controls hidden: the audience sees only the picture
 }
