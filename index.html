@@ -87,6 +87,11 @@ input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; backgroun
 input[type=range]::-webkit-slider-thumb { appearance: none; width: 22px; height: 22px; margin-top: -8px; border-radius: 50%; background: var(--ink); box-shadow: 0 1px 6px #0009 }
 input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border: 0; border-radius: 50%; background: var(--ink) }
 .check { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 36px; cursor: pointer }
+.dial { grid-template-columns: auto 1fr auto; align-items: center; gap: 4px 12px; padding: 14px 16px; border-radius: 16px; background: #ffffff0d }
+.dial label { font-weight: 600 } .dial .hint { grid-column: 1/-1 }
+.dial.off :is(input[type=range], output) { opacity: .35 }
+input.switch { width: 46px; height: 28px; border-radius: 14px; border: 0; background: radial-gradient(circle at 14px 50%, var(--ink) 10px, #0000 10.5px) #ffffff2e; transition: background-color .2s }
+input.switch:checked { background: radial-gradient(circle at 32px 50%, #14100d 10px, #0000 10.5px) var(--b) }
 .seg { display: flex; background: #ffffff12; border-radius: 14px; padding: 3px }
 .seg button { flex: 1; padding: 0 4px; min-height: 40px; border-radius: 11px; background: none; font-size: 15px }
 .seg button[aria-pressed=true] { background: var(--ink); color: #14100d }
@@ -140,6 +145,7 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; f
 .retro #panel .pals button[aria-pressed=true], .retro #panel .seg button[aria-pressed=true] { background: #000080; color: #fff }
 .retro input[type=checkbox] { background-color: #fff; border: 0; box-shadow: var(--in) }
 .retro input[type=checkbox]:checked { background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='4'%3E%3Cpath d='M6 11l4 5 8-10'/%3E%3C/svg%3E") center/20px no-repeat }
+.retro .dial { border-radius: 0; background: none; box-shadow: var(--in) } .retro input.switch { width: 24px; height: 24px; border-radius: 0 } .retro input.switch:not(:checked) { background: #fff }
 .retro input:is([type=text]), .retro select { background: #fff; color: #000; border: 0; box-shadow: var(--in) } .retro select option { background: #fff }
 .retro input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 0; background: #808080; box-shadow: var(--in) }
 .retro input[type=range]::-moz-range-track { height: 4px; border-radius: 0; background: #808080 }
@@ -206,6 +212,7 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; f
      hist(f, age)      the same, but in the past (age 0 = now, 1 = about 3 seconds ago)
      wav(x)            the raw sound wave, -1 to 1
      pal(t)            a colour from the current palette
+     many(a, n, b)     how many of something: a when Fill is at 0%, n at 50% (normal), b at 100%
      old(p)            the previous frame at position p, slightly faded: this makes trails
 
    To add your own scene, copy a block, give it a new id and change the numbers. */
@@ -221,10 +228,15 @@ vec3 scene(vec2 q) {
   float radius = .20 + .055 * bass + .018 * sin(time * .4) + wav(along) * .075 + .075;
   radius -= .075;
   float d = abs(r - radius), thin = .0022 + .002 * bass, g = thin / (d + thin);
-  c += pal(along * .55) * (g * g * .55 + exp(-d * 60.) * .06) * step60 * (.45 + .55 * bass + .3 * mid);
+  c += pal(along * .55) * many(.35, 1., 1.) * (g * g * .55 + exp(-d * 60.) * .06) * step60 * (.45 + .55 * bass + .3 * mid);
   c += pal(.35) * exp(-abs(r - .24 - (1. - pulse) * .5) * 90.) * pulse * pulse * .16 * step60;
+  for (int i = 1; i < 5; i++) {                            // Fill adds echoes of the ring further out
+    float n = float(i), here = clamp(many(0., 0., 4.) - n + 1., 0., 1.); if (here <= 0.) break;
+    float e = abs(r - radius - n * .10 - wav(fract(along + n * .23)) * .03), t = thin * .7;
+    c += pal(along * .55 + n * .17) * pow(t / (e + t), 2.) * .75 * here * step60 * (.35 + .8 * spec(n * .2));
+  }
   vec2 cell = floor(q * 95.);
-  float lucky = smoothstep(.9975 - .008 * treble, 1., hash(cell + seed)) * smoothstep(.34, 0., abs(r - radius - .12));
+  float lucky = smoothstep(.9975 - many(.001, .008, .03) * treble, 1., hash(cell + seed)) * smoothstep(.34, 0., abs(r - radius - .12));
   return c + mix(vec3(1.), pal(along + .5), .4) * lucky * treble * smoothstep(.45, .1, length(fract(q * 95.) - .5)) * 1.6;
 }` },
 { id: 'tunnel', name: 'Wormhole', glsl: `
@@ -233,9 +245,10 @@ vec3 scene(vec2 q) {
   float r = length(q) + 1e-4, a = atan(q.y, q.x) / TAU;
   float z = .24 / r + ride * .9;                          // 1/r turns flat rings into depth
   a += .12 * sin(z * .35 + time * .1) + time * .015;
-  vec2 g = vec2(a * 20., z * 3.), id = floor(g), f = fract(g);
-  id.x = mod(id.x, 20.);
-  float s = spec(abs(id.x - 10.) / 10.);
+  float n = floor(many(6., 20., 44.) * .5 + .5) * 2.;      // tiles around
+  vec2 g = vec2(a * n, z * many(1.2, 3., 5.5)), id = floor(g), f = fract(g);
+  id.x = mod(id.x, n);
+  float s = spec(abs(id.x - n * .5) / n * 2.);
   float lit = smoothstep(0., .35, s * 1.5 - hash(id) * .7);
   vec2 e = min(f, 1. - f);
   float tile = smoothstep(.05, .16, min(e.x, e.y)), seam = smoothstep(.07, 0., min(e.x, e.y));
@@ -246,7 +259,7 @@ vec3 scene(vec2 q) {
 }` },
 { id: 'ink', name: 'Ink', glsl: `
 vec3 scene(vec2 q) {
-  vec2 p = q * 2.3; float t = time * .12;
+  vec2 p = q * many(1.1, 2.3, 4.6); float t = time * .12;
   vec2 w = vec2(fbm(p + t), fbm(p + vec2(5.2, 1.3) - t));   // noise that bends noise: looks like fluid
   vec2 v = vec2(fbm(p + 3. * w + vec2(1.7, 9.2) + ride * .12), fbm(p + 3. * w + vec2(8.3, 2.8) - t));
   float f = fbm(p + (2.4 + .9 * bass) * v);
@@ -257,7 +270,7 @@ vec3 scene(vec2 q) {
 }` },
 { id: 'mandala', name: 'Mandala', glsl: `
 vec3 scene(vec2 q) {
-  float r = length(q), a = atan(q.y, q.x) + time * .06, seg = TAU / 10.;
+  float r = length(q), a = atan(q.y, q.x) + time * .06, seg = TAU / floor(many(4., 10., 20.) + .5);
   a = abs(mod(a, seg) - seg * .5);
   vec2 p = vec2(cos(a), sin(a)) * r * (2.5 - .35 * bass);
   float s = 1.; vec3 c = vec3(0.);
@@ -273,8 +286,10 @@ vec3 scene(vec2 q) {
 { id: 'ridges', name: 'Ridges', glsl: `
 vec3 scene(vec2 q) {
   vec3 c = vec3(0.);
-  for (int i = 0; i < 30; i++) {                           // front to back: near hills hide far ones
-    float n = float(i) / 30., wide = mix(1.15, .62, n);
+  float lines = many(8., 30., 60.);
+  for (int i = 0; i < 60; i++) {                           // front to back: near hills hide far ones
+    float n = float(i) / lines; if (n >= 1.) break;
+    float wide = mix(1.15, .62, n);
     float x = abs(q.x) / (hw * wide);
     float hill = pow(max(0., 1. - x), 1.3) * smoothstep(1., .75, x);
     float h = hist(x * .85, n) * hill * mix(.34, .16, n) + noise(vec2(q.x * 22. + n * 90., n * 40.)) * .012 * hill;
@@ -287,7 +302,7 @@ vec3 scene(vec2 q) {
 }` },
 { id: 'bars', name: 'Classic bars', glsl: `
 vec3 scene(vec2 q) {
-  float n = floor(mix(20., 56., smoothstep(.4, 1., hw))), px = 1. / min(size.x, size.y);
+  float n = floor(mix(20., 56., smoothstep(.4, 1., hw)) * many(.35, 1., 2.)), px = 1. / min(size.x, size.y);
   float col = max(2., floor(size.x * .92 / n)) * px;       // whole pixels per bar and per light: crisp on a beamer
   float x = q.x / (col * n) + .5;
   if (x < 0. || x > 1.) return vec3(0.);
@@ -305,12 +320,14 @@ vec3 scene(vec2 q) {
 vec3 scene(vec2 q) {
   vec2 eye = .06 * vec2(sin(time * .23), cos(time * .31)); q -= eye;
   vec3 c = old(rot(.0015 * step60 * sin(time * .1)) * q * (1. - (.012 + .035 * bass) * step60) + eye);
-  for (int i = 0; i < 7; i++) {
-    float n = float(i), z = fract(n / 7. + ride * .16), far = mix(16., .7, z);
-    vec2 p = rot(n * 1.7) * q * far + n * 31.7 + floor(n / 7. + ride * .16) * 13.1, id = floor(p);
+  float layers = floor(many(4., 7., 13.) + .5);
+  for (int i = 0; i < 13; i++) {
+    float n = float(i); if (n >= layers) break;
+    float z = fract(n / layers + ride * .16), far = mix(16., .7, z);
+    vec2 p = rot(n * 1.7) * q * far + n * 31.7 + floor(n / layers + ride * .16) * 13.1, id = floor(p);
     vec2 star = vec2(hash(id), hash(id + 9.)) * .7 + .15;
     float d = length(fract(p) - star) / far;
-    float on = step(.62, hash(id + 3.));
+    float on = step(many(.88, .62, .25), hash(id + 3.));
     c += mix(vec3(1.), pal(hash(id + 5.)), .65) * on * smoothstep(.0065 * (z + .35), 0., d) * 1.6 * z * smoothstep(1., .85, z) * (.6 + treble) * step60;
   }
   return c + pal(0.) * exp(-length(q) * 9.) * .02 * bass * step60;
@@ -318,10 +335,11 @@ vec3 scene(vec2 q) {
 { id: 'lava', name: 'Lava', glsl: `
 vec3 scene(vec2 q) {
   float f = 0.; vec2 slope = vec2(0.); vec3 tint = vec3(0.);
-  for (int i = 0; i < 9; i++) {                            // every blob adds to one shared field
-    float n = float(i);
-    vec2 at = vec2(sin(time * (.17 + .031 * n) + n * 2.4) * min(hw * .8, .75), sin(time * (.23 - .013 * n) + n * 1.3) * min(hh * .75, .6));
-    float size = .075 + .03 * hash(vec2(n)) + .095 * spec(fract(n * .37));
+  float blobs = many(3., 9., 20.);
+  for (int i = 0; i < 20; i++) {                           // every blob adds to one shared field
+    float n = float(i), here = clamp(blobs - n, 0., 1.); if (here <= 0.) break;
+    vec2 at = vec2(sin(time * (.17 + .031 * mod(n, 9.)) + n * 2.4) * min(hw * .8, .75), sin(time * (.23 - .013 * mod(n, 9.)) + n * 1.3) * min(hh * .75, .6));
+    float size = .075 + .03 * hash(vec2(n)) + .095 * spec(fract(n * .37)); size *= here * many(1.25, 1., .78);
     vec2 d = q - at; float k = size * size / (dot(d, d) + .0006);
     f += k; slope += d * k; tint += pal(n * .11) * k;
   }
@@ -338,11 +356,13 @@ vec3 scene(vec2 q) {
   vec3 c = old(rot(.004 * step60) * q * (1. - (.003 + .010 * bass) * step60));
   float k = 2.2 + 1.8 * sin(time * .07), best = 1e3, hit = 0.;
   vec2 a = vec2(0.);
-  for (int i = 0; i < 44; i++) {                           // a pen drawing 43 short lines per frame
-    float n = float(i), t = time * 2.2 + n * .15;
-    float r = .12 + .27 * abs(cos(t * k * .5)) + .06 * wav(n / 44.) + .06 * bass;
+  float strokes = many(10., 44., 96.);
+  for (int i = 0; i < 96; i++) {                           // a pen drawing short lines, 43 per frame at normal Fill
+    float n = float(i); if (n >= strokes) break;
+    float t = time * 2.2 + n * .15;
+    float r = .12 + .27 * abs(cos(t * k * .5)) + .06 * wav(n / strokes) + .06 * bass;
     vec2 b = r * vec2(cos(t), sin(t));
-    if (i > 0) { vec2 pa = q - a, ba = b - a; float d = length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.)); if (d < best) { best = d; hit = n / 44.; } }
+    if (i > 0) { vec2 pa = q - a, ba = b - a; float d = length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.)); if (d < best) { best = d; hit = n / strokes; } }
     a = b;
   }
   float g = .002 / (best + .002);
@@ -356,14 +376,16 @@ vec3 scene(vec2 q) {
     p.y = shore + depth * 1.3; p.x += sin(depth * 90. - time * 1.5) * .010 * (.3 + depth * 4.) ;
   }
   vec2 g = p * 60.; vec2 id = floor(g);
-  vec3 c = vec3(.8) * step(.975, hash(id)) * smoothstep(.16, 0., length(fract(g) - .5)) * (.35 + .5 * sin(time * 2. + hash(id + 2.) * 40.) * treble);
-  for (int i = 0; i < 4; i++) {
-    float n = float(i), x = p.x * (1. + .22 * n) + n * 3.1;
+  vec3 c = vec3(.8) * step(many(.995, .975, .9), hash(id)) * smoothstep(.16, 0., length(fract(g) - .5)) * (.35 + .5 * sin(time * 2. + hash(id + 2.) * 40.) * treble);
+  float curtains = many(1., 4., 8.);
+  for (int i = 0; i < 8; i++) {
+    float n = float(i), here = clamp(curtains - n, 0., 1.); if (here <= 0.) break;
+    float x = p.x * (1. + .22 * n) + n * 3.1;
     float fold = noise(vec2(x * 1.5 + time * .10, n * 7. + time * .06)) - .5;
     float y = p.y - (-.10 + .09 * n + fold * .34);
     float ray = .3 + .7 * noise(vec2((x + fold * .9) * 20., time * .35 + n * 9.));
     float tall = .10 + .20 * spec(fract(abs(p.x) * .7 + n * .21)) + .08 * bass;
-    c += pal(n * .14 + max(y, 0.) * .9) * ray * smoothstep(-.035, .015, y) * exp(-max(y, 0.) / tall) * (.30 + .5 * level) * (1. - n * .14);
+    c += pal(n * .14 + max(y, 0.) * .9) * ray * smoothstep(-.035, .015, y) * exp(-max(y, 0.) / tall) * (.30 + .5 * level) * max(.35, 1. - n * .14) * here;
   }
   float land = shore + .012 + .055 * noise(vec2(p.x * 4., 3.)) + .015 * noise(vec2(p.x * 19., 8.));
   if (p.y < land) c = vec3(0.);
@@ -372,7 +394,7 @@ vec3 scene(vec2 q) {
 { id: 'record', name: 'Record', glsl: `
 vec3 scene(vec2 q) {
   float r = length(q), a = atan(q.y, q.x) - time * .55;
-  float x = abs(atan(sin(a), cos(a))) / PI, age = (r - .13) / .33;   // the grooves store the last 3 seconds
+  float x = abs(atan(sin(a), cos(a))) / PI, wide = many(.12, .33, .85), age = (r - .13) / wide;   // the grooves store the last 3 seconds
   vec3 c = vec3(0.);
   if (age > 0. && age < 1.) {
     float s = hist(x, age), groove = .55 + .45 * sin(r * 900.);
@@ -382,14 +404,14 @@ vec3 scene(vec2 q) {
   }
   float label = smoothstep(.122, .119, r);
   c += label * pal(.1 + .25 * step(0., sin(a))) * (.45 + .5 * bass) * smoothstep(.011, .014, r);
-  c += pal(.5) * exp(-abs(r - .47 - .02 * bass) * 120.) * (.25 + pulse);
+  c += pal(.5) * exp(-abs(r - .14 - wide - .02 * bass) * 120.) * (.25 + pulse);
   return soften(c, q);
 }` },
 { id: 'orb', name: 'Orb', glsl: `
 float shape(vec3 p) {
   float r = length(p); vec3 n = p / r;
-  float bump = spec(abs(n.y) * .8) * .22 * (.6 + .4 * sin(atan(n.z, n.x) * 8.)) + .035 * sin(n.x * 9. + time) * sin(n.y * 8. - time * 1.3) * sin(n.z * 9.);
-  return (r - .82 - .14 * bass - bump) * .55;
+  float bump = spec(abs(n.y) * .8) * .22 * (.6 + .4 * sin(atan(n.z, n.x) * floor(many(3., 8., 18.) + .5))) + .035 * sin(n.x * 9. + time) * sin(n.y * 8. - time * 1.3) * sin(n.z * 9.);
+  return (r - many(.55, .82, 1.05) - .14 * bass - bump) * .55;
 }
 vec3 scene(vec2 q) {
   vec3 ro = vec3(0., 0., 3.), rd = normalize(vec3(q * 1.15, -1.));
@@ -413,7 +435,7 @@ vec3 scene(vec2 q) {
 }` },
 { id: 'cells', name: 'Stained glass', glsl: `
 vec3 scene(vec2 q) {
-  vec2 p = q * 5.5 + vec2(ride * .12, time * .05), g = floor(p), f = fract(p);
+  vec2 p = q * many(2.6, 5.5, 11.) + vec2(ride * .12, time * .05), g = floor(p), f = fract(p);
   float a = 9., b = 9.; vec2 id = vec2(0.);
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     vec2 o = vec2(float(x), float(y)), h = vec2(hash(g + o), hash(g + o + 17.));
@@ -430,7 +452,7 @@ vec3 burst(vec2 q, float n, float age) {
   vec2 p = q - at; p.y += .16 * age * age;
   vec3 c = vec3(0.);
   for (int ring = 0; ring < 3; ring++) {
-    float k = float(ring), count = 22. + 9. * k, a = atan(p.y, p.x) / TAU * count + k * .5, id = floor(a);
+    float k = float(ring), count = floor(many(9., 22., 34.)) + 9. * k, a = atan(p.y, p.x) / TAU * count + k * .5, id = floor(a);
     id = mod(id, count);
     float speed = (.14 + .11 * k) * (.75 + .5 * hash(vec2(id + k * 40., n))), r = speed * (1. - exp(-3.2 * age)) * 1.5;
     float ang = (floor(a) + .5 - k * .5) / count * TAU;
@@ -443,6 +465,8 @@ vec3 scene(vec2 q) {
   vec3 c = old(q + vec2(0., .0009) * step60);
   float age = -log(max(pulse, 1e-4)) / 3.2;                // turn the fading pulse back into seconds
   c += burst(q, beats, age) * .30 * step60;
+  if (fill > .62 && party < .5) c += burst(q, beats + 103., age) * smoothstep(.62, .72, fill) * .30 * step60;
+  if (fill > .82 && party < .5) c += burst(q, beats + 307., age) * smoothstep(.82, .92, fill) * .30 * step60;
   if (party > .5) c += (burst(q, beats + 211., age) + burst(q, beats + 422., age)) * .30 * step60;   // midnight: three at once
   float d = q.y + hh - .03 - .16 * spec(abs(q.x) / hw) ;    // glow of the crowd below
   c += pal(.55 + q.x * .2) * smoothstep(.10, 0., d) * .018 * step60;
@@ -452,14 +476,15 @@ vec3 scene(vec2 q) {
 { id: 'silk', name: 'Silk', glsl: `
 vec3 scene(vec2 q) {
   vec3 c = vec3(0.); float x = q.x / max(hw, .5);
-  for (int i = 0; i < 26; i++) {
-    float n = float(i) / 26.;
+  float threads = many(5., 26., 60.);
+  for (int i = 0; i < 60; i++) {
+    float n = float(i) / threads; if (n >= 1.) break;
     float y = .17 * sin(x * 2.1 + time * .33 + n * 2.6) + .09 * sin(x * 4.7 - time * .5 + n * 4.);
     y += (n - .5) * (.20 + .28 * bass) * cos(x * 1.6 + time * .2) + wav(n * .3 + abs(x) * .6) * .06 * mid;
     float d = abs(q.y - y), w = max(.0011, .9 / min(size.x, size.y)) + .0012 * spec(n);
     c += pal(n * .5 + x * .15) * (w / (d + w)) * (.24 + .75 * spec(n));
   }
-  return soften(c * .8, q);
+  return soften(c * many(1.1, .8, .55), q);
 }` },
 { id: 'scope', name: 'Oscilloscope', glsl: `
 vec3 scene(vec2 q) {
@@ -468,8 +493,13 @@ vec3 scene(vec2 q) {
   from.x += .0016 * sin(q.y * 14. + time) * step60;
   vec3 c = abs(q.y) < .004 ? old(q) * .9 : old(from);
   float x = q.x / hw * .5 + .5, win = smoothstep(0., .12, x) * smoothstep(1., .88, x);
-  float y = wav(x) * .19 * win, slope = (wav(x + .004) - wav(x - .004)) * .19 * win / (.008 * 2. * hw);
+  float y = wav(x) * many(.09, .19, .19) * win, slope = (wav(x + .004) - wav(x - .004)) * .19 * win / (.008 * 2. * hw);
   float d = abs(q.y - y) / sqrt(1. + slope * slope), g = .0022 / (d + .0022);
+  for (int i = 1; i < 5; i++) {                            // Fill adds more lines above and below
+    float n = float(i), here = clamp(many(0., 0., 4.) - n + 1., 0., 1.); if (here <= 0.) break;
+    float up = mod(n, 2.) < .5 ? -1. : 1., off = up * ceil(n / 2.) * .15, e = abs(q.y - off - wav(fract(x + n * .19)) * .11 * win) / sqrt(1. + slope * slope), h = .0018 / (e + .0018);
+    c += pal(x * .5 + n * .2) * h * h * .45 * here * (.5 + .7 * level) * step60;
+  }
   return c + pal(x * .5) * (g * g * .7 + exp(-d * 60.) * .022) * (.5 + .7 * level) * step60;
 }` }
 ];
@@ -494,6 +524,7 @@ const DEFAULTS = {
   scene: 'halo', palette: 'ember', custom: ['#ff4d38', '#ffa83d', '#14bda8'],
   chaos: false, pace: 1, auto: true, every: 30, shuffle: true, onBeat: true, drops: true, colours: true, mirrors: false, pool: SCENES.map(s => s.id),
   speed: 1, trails: .6, spin: 0, mirror: 0, zoom: 1, punch: .5, drift: 1, bright: 1, glow: .5, vivid: 1, grain: 0, retro: 'off', boost: !matchMedia('(pointer: coarse)').matches,
+  busyOn: true, busy: .5, fillOn: true, fill: .5,
   sens: 1, bassGain: 1, midGain: 1, trebleGain: 1, smooth: .4,
   count: 'hour', wish: 'Happy New Year', text: '', textSize: .5, textBeat: true, names: true, quality: 'auto'
 };
@@ -503,6 +534,7 @@ const LOOK = ['scene', 'palette', 'custom', 'speed', 'trails', 'spin', 'mirror',
 // name: [label, lowest, highest, step, how to show the value]
 const pct = v => Math.round(v * 100) + '%', times = v => v.toFixed(1) + '×';
 const SLIDERS = {
+  busy: ['Busy', 0, 1, .01, pct], fill: ['Fill', 0, 1, .01, pct],
   speed: ['Speed', .2, 3, .1, times], trails: ['Trails', 0, 1, .05, pct], zoom: ['Zoom', .5, 2.5, .1, times],
   spin: ['Rotation', -1, 1, .05, v => v ? (v > 0 ? 'Right ' : 'Left ') + pct(Math.abs(v)) : 'Off'],
   punch: ['Beat kick', 0, 1, .05, pct], drift: ['Colour drift', 0, 4, .1, times],
@@ -541,7 +573,7 @@ varying vec2 uv;
 uniform sampler2D prev, waveTex, specTex, histTex;
 uniform vec2 size;
 uniform vec3 c0, c1, c2, c3;
-uniform float time, ride, step60, bass, mid, treble, level, pulse, beats, seed, trails, head, hue, party;
+uniform float time, ride, step60, bass, mid, treble, level, pulse, beats, seed, trails, head, hue, party, fill;
 float hw, hh;                                    // half the screen width and height, in q units
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -555,6 +587,7 @@ vec3 pal(float t) {
   t = fract(t + hue) * 4.;
   return t < 1. ? mix(c0, c1, t) : t < 2. ? mix(c1, c2, t - 1.) : t < 3. ? mix(c2, c3, t - 2.) : mix(c3, c0, t - 3.);
 }
+float many(float a, float n, float b) { return fill < .5 ? mix(a, n, fill * 2.) : mix(n, b, fill * 2. - 1.); }
 float wav(float x) { return texture2D(waveTex, vec2(clamp(x, 0., 1.) * .99 + .005, .5)).r * 2. - 1.; }
 float spec(float f) { return texture2D(specTex, vec2(clamp(f, 0., 1.) * .99 + .005, .25)).r; }
 float peak(float f) { return texture2D(specTex, vec2(clamp(f, 0., 1.) * .99 + .005, .75)).r; }
@@ -1158,15 +1191,20 @@ function drawThumb() {
   thumbQueue.shift();
   const w = Math.min(240, canvas.width), h = Math.min(150, canvas.height), deck = makeDeck(w, h), colours = tints(coloursOf(S.palette).map(toRGB));
   deck.id = id;
-  for (let i = 0; i < 26; i++) advance(deck, sample, { ...colours, time: 14 + i * .05, ride: 9 + i * .06, step60: 2, bass: .55, mid: .5, treble: .5, level: .5, pulse: .75 * .93 ** i, beats: 4, seed: i, trails: .6, head: 100, hue: 0, party: 0 });
+  for (let i = 0; i < 26; i++) advance(deck, sample, { ...colours, time: 14 + i * .05, ride: 9 + i * .06, step60: 2, bass: .55, mid: .5, treble: .5, level: .5, pulse: .75 * .93 ** i, beats: 4, seed: i, trails: .6, head: 100, hue: 0, party: 0, fill: .5 });
   paint(show, null, w, h, { texA: deck.images[0].tex, texB: deck.images[0].tex, textTex }, { c0: colours.c0, c1: colours.c1, blend: 0, wipe: 0, angle: 0, mirror: 0, zoom: 1, kick: 0, bright: 1.1, glow: .5, vivid: 1, grain: 0, boost: 0, seed: 1, words: 0, wordSize: 1, black: 0, time: 0 });
   to.width = w; to.height = h;
   to.getContext('2d').drawImage(canvas, 0, canvas.height - h, w, h, 0, 0, w, h);
   freeDeck(deck);
 }
 
-const live = { speed: S.speed, zoom: S.zoom, spin: S.spin, glow: S.glow, vivid: S.vivid, trails: S.trails };   // these glide to their new value
+const live = { speed: S.speed, zoom: S.zoom, spin: S.spin, glow: S.glow, vivid: S.vivid, trails: S.trails, busy: .5, fill: .5 };   // these glide to their new value
 let then = 0, time = 0, ride = 0, angle = 0, hue = 0, black = 0, blackout = false, frameTime = .016, steady = 0, since = 0;
+
+/* Busy = how fast everything moves. Fill = how much there is to see. 50% is normal.
+   Switched off, a dial counts as 50%. Super random ignores the switches and turns both dials itself. */
+const wildDial = { busy: .5, fill: .5 };
+const dialNow = k => S.chaos ? wildDial[k] : S[k + 'On'] ? S[k] : .5;
 
 /* Each frame asks for the next one. With a beamer window open, that window sets the pace,
    so the show stays smooth even if you put another program over the laptop window. */
@@ -1190,11 +1228,12 @@ function frame(ms) {
 
   const gentle = calm.matches ? .35 : 1;        // respects the device's "reduce motion" setting
   const bass = bands.bass.value * gentle, mid = bands.mid.value * gentle, treble = bands.treble.value * gentle;
-  for (const k in live) live[k] += (S[k] - live[k]) * (1 - Math.exp(-dt * 3));
-  const step = dt * gentle * live.speed * newYear.rush;
-  time += step; ride += step * (.35 + 2.2 * bass); angle += dt * gentle * live.spin * .6;
+  for (const k in live) live[k] += ((k === 'busy' || k === 'fill' ? dialNow(k) : S[k]) - live[k]) * (1 - Math.exp(-dt * 3));
+  const haste = 2 ** ((live.busy - .5) * 2.6);   // 0.4 to 2.5 times as fast
+  const step = dt * gentle * Math.min(live.speed * haste, 5) * newYear.rush;
+  time += step; ride += step * (.35 + 2.2 * bass); angle += dt * gentle * live.spin * haste * .6;
   if (!S.spin) angle += (Math.round(angle / 6.2831853) * 6.2831853 - angle) * (1 - Math.exp(-dt * 1.5));   // rotation off: turn upright again
-  hue += dt * .025 * S.drift;
+  hue += dt * .025 * S.drift * haste;
   black += ((blackout ? 1 : 0) - black) * (1 - Math.exp(-dt * 5));
   const goal = coloursOf(S.palette).map(toRGB);
   tint = tint.map((c, i) => c.map((v, k) => v + (goal[i][k] - v) * (1 - Math.exp(-dt * 2.5))));
@@ -1209,8 +1248,8 @@ function frame(ms) {
   if (thumbQueue.length) drawThumb();
 
   const seed = Math.floor(ms / 50) % 97, values = {
-    ...tints(tint), time, ride, step60: dt * 60 * Math.sqrt(live.speed), bass, mid, treble, level: (bass + mid + treble) / 3, pulse: pulse * gentle,
-    beats: beats % 997, seed, trails: live.trails, head: head + rowClock - .5, hue: hue % 1, party: newYear.party ? 1 : 0
+    ...tints(tint), time, ride, step60: dt * 60 * Math.sqrt(Math.min(live.speed * haste, 5)), bass, mid, treble, level: (bass + mid + treble) / 3, pulse: pulse * gentle,
+    beats: beats % 997, seed, trails: live.trails, head: head + rowClock - .5, hue: hue % 1, party: newYear.party ? 1 : 0, fill: live.fill
   };
   // Is the next scene compiled? Then start fading it in on the second deck.
   if (waiting && !moving && sceneProgram(waiting).ready()) {
@@ -1225,7 +1264,7 @@ function frame(ms) {
   const retro = S.retro !== 'off' && old.ready();
   if (retro) { old.check(); screen ??= makeDeck(canvas.width, canvas.height); }
   paint(show, retro ? screen.images[0].fb : null, canvas.width, canvas.height, { texA: decks[0].images[0].tex, texB: (decks[1] || decks[0]).images[0].tex, textTex }, {
-    c0: tint[0], c1: tint[1], blend: blend * blend * (3 - 2 * blend), wipe, angle, mirror: S.mirror, zoom: live.zoom, kick: pulse * pulse * S.punch * .10 * gentle,
+    c0: tint[0], c1: tint[1], blend: blend * blend * (3 - 2 * blend), wipe, angle, mirror: S.mirror, zoom: live.zoom, kick: pulse * pulse * S.punch * .10 * gentle * Math.min(haste, 1.8),
     bright: S.bright, glow: live.glow, vivid: live.vivid, grain: S.grain, boost: S.boost ? 1 : 0, seed, black, time,
     words: drawn !== '|' && stopSource ? (S.textBeat && !newYear.close ? .72 + .28 * Math.max(pulse, bass) : 1) : 0,
     wordSize: newYear.size * canvas.width / Math.min(canvas.width, canvas.height)
@@ -1293,6 +1332,7 @@ const CHAOS = {   // [shortest wait, longest wait in seconds, what to change]
   motion:  [5, 12,  () => { S.speed = some(.5, 2.2); S.trails = some(.2, .95); S.zoom = some(.8, 1.8); S.punch = some(.2, 1); }],
   spin:    [7, 16,  () => S.spin = Math.random() < .4 ? 0 : some(.15, .8) * pickOne([-1, 1])],
   retro:   [9, 20,  () => S.retro = S.retro !== 'off' && Math.random() < .6 ? 'off' : other(Object.keys(RETRO), S.retro)],
+  dials:   [6, 13,  () => { wildDial.busy = some(.15, .9); wildDial.fill = some(.05, 1); }],
   light:   [9, 20,  () => { S.glow = some(.2, 1.2); S.vivid = some(.8, 1.4); S.drift = some(.3, 4); S.grain = Math.random() < .7 ? 0 : some(.2, .7); }]
 };
 const timers = {};
@@ -1310,7 +1350,7 @@ function setChaos(on) {
   if (on) {
     store.set('before', look());                       // remember your own look, to bring it back later
     for (const k in CHAOS) timers[k] = some(.5, 6);     // start quickly
-    timers.scene = 0;
+    timers.scene = 0; wildDial.busy = wildDial.fill = .5;
   } else { Object.assign(S, clean(store.get('before'), LOOK)); goTo(S.scene, true); thumbs(); }
   save(); mark(); toast(on ? 'Super random' : 'Back to your own look');
 }
@@ -1373,6 +1413,16 @@ function check(k, label, after) {
   marks.push(() => input.checked = S[k]);
   return el('label', { className: 'check' }, label, input);
 }
+/* A dial with its own on/off switch. Moving the slider switches it on. */
+function dial(k, about) {
+  const box = slider(k), name = SLIDERS[k][0], input = box.querySelector('input');
+  const sw = el('input', { type: 'checkbox', id: 's-' + k + 'On', className: 'switch', onchange: () => flip(k), attrs: { role: 'switch', 'aria-label': name + ' on or off' } });
+  input.addEventListener('input', () => { if (!S[k + 'On']) change(k + 'On', true); });
+  box.classList.add('dial'); box.prepend(sw); box.append(hint(about));
+  marks.push(() => { sw.checked = S[k + 'On']; box.classList.toggle('off', !S[k + 'On']); });
+  return box;
+}
+function flip(k) { change(k + 'On', !S[k + 'On']); toast(SLIDERS[k][0] + (S[k + 'On'] ? ' on, ' + pct(S[k]) : ' off')); }
 function choice(k, label, options, after) {
   const row = el('div', { className: 'seg', attrs: { role: 'group', 'aria-label': label } }, ...options.map(([v, t]) => {
     const b = el('button', { textContent: t, onclick: () => { change(k, v); after?.(); } });
@@ -1385,7 +1435,7 @@ const hint = t => el('p', { className: 'hint', textContent: t }), title = t => e
 
 const TABS = {
   Scenes: () => [
-    title('Super random'), hint('Keeps switching scenes, colours, mirrors, motion and oldschool styles on the beat. Switch it off to get your own look back.'),
+    title('Super random'), hint('Keeps switching scenes, colours, mirrors, motion, Busy, Fill and oldschool styles on the beat. Switch it off to get your own look back.'),
     el('button', { id: 'chaosBig', onclick: () => setChaos(!S.chaos) }), slider('pace'),
     title('All scenes'),
     hint('Tap a picture to show it. The tick decides whether it joins the rotation.'),
@@ -1413,6 +1463,9 @@ const TABS = {
     slider('drift'), slider('vivid'), slider('bright'), check('boost', 'Stronger contrast for beamers'), slider('glow'), slider('grain')
   ],
   Motion: () => [
+    dial('busy', 'How fast everything moves.'), dial('fill', 'How much there is to see: more lines, stars, tiles or sparks.'),
+    hint('At 50% a scene looks the way it was designed. Super random always uses both, also when they are switched off here.'),
+    title('Fine-tuning'),
     slider('speed'), slider('trails'), slider('punch'), slider('spin'), slider('zoom'),
     choice('mirror', 'Mirrors', MIRRORS.map(m => [m, m ? String(m) : 'Off'])),
     choice('quality', 'Picture quality', [['auto', 'Beamer'], ['sharp', 'Sharp'], ['fast', 'Fast']], () => { details = {}; resize(); decks = decks.map(d => { freeDeck(d); return deckFor(d.id); }); }),
@@ -1464,7 +1517,7 @@ const TABS = {
       code,
       el('button', { textContent: 'Use pasted code', onclick: () => { try { const l = clean(JSON.parse(atob(code.value.trim())), LOOK); if (!l.scene) throw 0; wear(l, 'Look loaded'); } catch { toast('That code isn’t complete', true); } } }),
       title('Shortcuts'),
-      el('dl', {}, ...[['← →', 'Previous or next scene'], ['↑ ↓', 'Change colours'], ['R', 'Surprise me'], ['X', 'Super random on or off'], ['Z', 'Back to the look before'], ['A', 'Rotation on or off'], ['M', 'Next mirror'], ['O', 'Next oldschool look'], ['B', 'Fade to black and back'], ['S', 'Settings'], ['F', 'Full screen'], ['W', 'Beamer window'], ['Space', 'Pause a music file'], ['Swipe', 'Change scene on a phone'], ['Double tap', 'Surprise me']]
+      el('dl', {}, ...[['← →', 'Previous or next scene'], ['↑ ↓', 'Change colours'], ['R', 'Surprise me'], ['X', 'Super random on or off'], ['Z', 'Back to the look before'], ['A', 'Rotation on or off'], ['M', 'Next mirror'], ['O', 'Next oldschool look'], ['1', 'Busy on or off'], ['2', 'Fill on or off'], ['B', 'Fade to black and back'], ['S', 'Settings'], ['F', 'Full screen'], ['W', 'Beamer window'], ['Space', 'Pause a music file'], ['Swipe', 'Change scene on a phone'], ['Double tap', 'Surprise me']]
         .flatMap(([k, t]) => [el('dt', { textContent: k }), el('dd', { textContent: t })]))
     ];
   }
@@ -1608,6 +1661,7 @@ const KEYS = {
   z: () => { if (undo) wear(undo, 'Back to ' + sceneById(undo.scene).name); }, b: toggleBlack, s: () => panel($('panel').hidden),
   m: () => { change('mirror', MIRRORS[(MIRRORS.indexOf(S.mirror) + 1) % MIRRORS.length]); toast(S.mirror ? S.mirror + ' mirrors' : 'Mirrors off'); },
   o: () => { const all = Object.keys(RETRO); change('retro', all[(all.indexOf(S.retro) + 1) % all.length]); toast(S.retro === 'off' ? 'Oldschool off' : RETRO[S.retro]); },
+  1: () => flip('busy'), 2: () => flip('fill'),
   ' ': () => pauseSource?.()
 };
 addEventListener('keydown', onKey);
