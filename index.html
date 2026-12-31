@@ -504,7 +504,8 @@ vec3 scene(vec2 q) {
 }` },
 
 // The art scenes. Their picture is painted by the figures in the ART part further down, so the shader only has to show it.
-...[['monkeys', 'Monkeys'], ['cats', 'Long cats'], ['herons', 'Herons'], ['heads', 'Odd heads']].map(([id, name]) => ({ id, name, art: true, glsl: `
+...[['monkeys', 'Monkeys'], ['cats', 'Long cats'], ['herons', 'Herons'], ['heads', 'Odd heads'],
+  ['sand', 'Singing sand', true], ['starlings', 'Starlings', true], ['marble', 'Floating ink', true]].map(([id, name, nature = false]) => ({ id, name, art: true, nature, glsl: `
 uniform sampler2D picture;
 vec3 scene(vec2 q) { return texture2D(picture, vec2(uv.x, 1. - uv.y)).rgb; }` }))
 ];
@@ -2089,10 +2090,234 @@ function inksOf(id) {
   return mixed[id] = l;
 }
 
+/* ═════════════ NATURE: THREE PICTURES THAT FOLLOW REAL RULES ═════════════
+   They use the same stage as the figures (grow, step, beat, drop), but each one paints its own picture. */
+
+/* ───────────── SINGING SAND ─────────────
+   Ernst Chladni, 1787: strew sand on a plate and let it sing. Every tone makes the plate bend in its own pattern. Grains are
+   thrown about where the plate moves, and come to rest on the lines where it stays still. The tune picks the pattern here. */
+const TONES = [[1, 2, 0], [2, 3, .4], [1, 4, 0], [3, 4, .5], [2, 5, 0], [4, 5, .4], [1, 6, .5], [3, 6, 0], [5, 6, .5], [2, 7, .4], [4, 7, 0], [3, 8, .5], [5, 8, .3], [2, 9, .5], [6, 9, 0], [4, 10, .4]];
+function sand() {
+  const MOST = 170000, GX = 640, spot = new Int32Array(MOST);
+  let w = 0, h = 0, gy = 360, plate, x, y, tone = 5, wish = 5, held = 0, age = 0, owed = 0, shake = 0, turn = 0, clock = 0, side = 1, buffer = null;
+  const luck = new Float32Array(8192); for (let i = 0; i < 8192; i++) luck[i] = Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(TAU * Math.random());   // bell-shaped chance
+  /* How strongly every spot of the plate moves: two crossing waves, and a second pair for the richer tones. */
+  function sing() {
+    const [n, m, extra] = TONES[tone], P = Math.PI * 1.05, cos = (k, size, unit) => Float32Array.from({ length: size }, (_, i) => Math.cos(k * P * (i + .5 - size / 2) / unit));
+    const Xn = cos(n, GX, gy), Xm = cos(m, GX, gy), Yn = cos(n, gy, gy), Ym = cos(m, gy, gy), Xa = cos(n + 2, GX, gy), Xb = cos(m + 2, GX, gy), Ya = cos(n + 2, gy, gy), Yb = cos(m + 2, gy, gy);
+    for (let j = 0; j < gy; j++) for (let i = 0; i < GX; i++) plate[j * GX + i] = Math.min(1.3, Math.abs(Xn[i] * Ym[j] - side * Xm[i] * Yn[j] + extra * (Xa[i] * Yb[j] + Xb[i] * Ya[j])));
+  }
+  const count = () => Math.min(MOST, Math.round(amount(40000, 100000, 170000) * load * (buffer ? buffer.width * buffer.height / 921600 : 1)));
+  function shuffle(dt) {
+    const loud = posing || !analyser ? .8 : clamp(bass.value * .7 + mid.value * .8) * (asleep() ? 0 : 1), jump = (loud * .9 + shake * .9) * h * .034 * Math.sqrt(dt * 30), n = count(), lift = shake * .22, sx = GX / w, sy = gy / h;
+    shake *= Math.exp(-dt * 4);
+    if (jump < .05) return;
+    turn = Math.floor(Math.random() * 8192);
+    for (let i = 0; i < n; i++) {
+      const a = plate[Math.floor(y[i] * sy) * GX + Math.floor(x[i] * sx)] + lift;
+      if (a < .03 + (i % 97) * (i % 89) * .000022) continue;                      // this grain found a quiet place
+      let X = x[i] + luck[(turn + i * 2) & 8191] * a * jump, Y = y[i] + luck[(turn + i * 2 + 4001) & 8191] * a * jump;
+      if (X < 0 || X >= w) X = Math.random() * w * .9999; if (Y < 0 || Y >= h) Y = Math.random() * h * .9999;
+      x[i] = X; y[i] = Y;
+    }
+  }
+  function choose(next) { if (next === tone) side = -side; tone = next; age = 0; shake = Math.max(shake, .35); sing(); }
+  return {
+    grow(W, H) { w = W; h = H; gy = Math.max(60, Math.round(GX * h / w)); plate = new Float32Array(GX * gy); x = Float32Array.from({ length: MOST }, () => Math.random() * w * .9999); y = Float32Array.from({ length: MOST }, () => Math.random() * h * .9999); sing(); },
+    ready() { for (let i = 0; i < 70; i++) shuffle(1 / 30); },
+    step(dt) {
+      clock += dt; age += dt; owed += dt; if (owed < 1 / 30) return; const t = owed; owed = 0;
+      // the strongest tone between 180 and 3000 Hz is the tune
+      let best = 0, at = -1; if (analyser && !posing) for (let i = Math.floor(PITCHES * .27); i < PITCHES * .78; i++) if (pitchNow[i] > best) { best = pitchNow[i]; at = i; }
+      const heard = best > .12 ? clamp(Math.floor((at / PITCHES - .27) / .51 * TONES.length), 0, TONES.length - 1) : wish;
+      if (heard === wish) held += t; else { wish = heard; held = 0; }
+      if (wish !== tone && held > .12 && age > 1.8) choose(wish); else if (age > 9 && !asleep()) choose(Math.floor(Math.random() * TONES.length));
+      shuffle(t);
+    },
+    beat(force) { shake = Math.max(shake, .16 + .22 * force); },
+    drop() { choose(TONES.length - 1 - Math.floor(Math.random() * 5)); shake = 2.4; },
+    paint(c) {
+      const W = Math.min(1280, c.canvas.width), H = Math.round(W * c.canvas.height / c.canvas.width);
+      if (!buffer || buffer.width !== W || buffer.height !== H) { buffer = document.createElement('canvas'); buffer.width = W; buffer.height = H; const g = buffer.getContext('2d', { willReadFrequently: true }), im = g.createImageData(W, H); Object.assign(buffer, { g, im, px: new Uint32Array(im.data.buffer), pile: new Uint8Array(W * H), metal: new Uint32Array(W * H), look: '' }); }
+      const b = buffer, key = S.tint ? coloursOf(S.palette).join() : 'own';
+      if (b.look !== key) {                                           // the metal plate, and 20 shades of sand
+        b.look = key; const col = toBytes(S.tint ? coloursOf(S.palette)[1] : '#f0bd73');
+        for (let j = 0, i = 0; j < H; j++) for (let k = 0; k < W; k++, i++) { const X = (k - W * .32) / H, Y = (j - H * .15) / H, l = 9 + 13 * Math.exp(-(X * X + Y * Y) * 1.6) + Math.random() * 3; b.metal[i] = 255 << 24 | l * 1.5 << 16 | l * 1.05 << 8 | l * .9; }
+        b.shade = Uint32Array.from({ length: 40 }, (_, i) => { const l = [.42, .7, .98, 1.2, 1.4][i % 5] * (.8 + .4 * Math.floor(i / 5) / 7), [r, g, u] = col.map(v => Math.min(255, v * l + (l > 1.1 ? 22 : 0))); return 255 << 24 | u << 16 | g << 8 | r; });
+      }
+      const { px, pile } = b, n = count(), sx = W / w, sy = H / h; px.set(b.metal); pile.fill(0);
+      for (let i = 0; i < n; i++) { const q = spot[i] = (y[i] * sy | 0) * W + (x[i] * sx | 0); if (pile[q] < 3) pile[q]++; }
+      const last = W * H - W - 2;
+      for (let i = 0; i < n; i++) {                                   // light falls in from the top left
+        const q = spot[i]; if (q < W + 2 || q > last) continue;
+        const a = pile[q - W - 1] + pile[q - 1], z = pile[q + W + 1] + pile[q + 1];
+        px[q] = b.shade[clamp(2 + z - a, 0, 4) + (i & 7) * 5];
+        if (!pile[q + W + 2]) px[q + W + 2] = 0xff050304;             // a little shadow
+      }
+      b.g.putImageData(b.im, 0, 0); c.g.setTransform(1, 0, 0, 1, 0, 0); c.g.drawImage(b, 0, 0, c.canvas.width, c.canvas.height);
+    }
+  };
+}
+const toBytes = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+
+/* ───────────── STARLINGS ─────────────
+   Nobody leads the flock. Every bird only watches its seven nearest neighbours: fly the same way, stay close, don't bump.
+   (Counted in Rome, Ballerini and others, 2008.) The melody lifts the flock, a dark wave runs through it on the beat, and a
+   big drop is a falcon that dives in. */
+function starlings() {
+  const MOST = 4200, NEAR = 7, P = new Float32Array(MOST * 3), V = new Float32Array(MOST * 3), friends = new Uint16Array(MOST * NEAR);
+  let w = 0, h = 0, n = 0, clock = Math.random() * 60, owed = 0, flap = 0, ripple = 9, rx = 1, ry = 0, falcon = null, sky = null, lift = 0;
+  const wanted = () => Math.max(300, Math.round(amount(900, 2600, MOST) * load * (w < 560 ? .6 : 1)));
+  const born = (i, x, y, z) => { P[i * 3] = x; P[i * 3 + 1] = y; P[i * 3 + 2] = z; const a = Math.random() * TAU; V[i * 3] = Math.cos(a) * 60; V[i * 3 + 1] = Math.sin(a) * 20; V[i * 3 + 2] = Math.sin(a) * 60; };
+  const meet = (from, to) => { for (let i = from * NEAR; i < to * NEAR; i++) friends[i] = Math.floor(Math.random() * to); };
+  function fly(dt) {
+    clock += dt; flap += dt * (9 + energy * 8); ripple += dt; lift += ((mid.value - .35) * 90 - lift) * soft(dt, 1.5);
+    const want = wanted();
+    if (n > want) { n = Math.max(want, n - 40); for (let i = 0; i < n * NEAR; i++) if (friends[i] >= n) friends[i] = Math.floor(Math.random() * n); }      // a few leave…
+    else if (n < want) { const m = Math.min(want, n + 25), side = clock % 2 < 1 ? -1 : 1; for (let i = n; i < m; i++) born(i, side * (w / 2 + some(40, 160)), some(-120, 20), some(-60, 60)); const old = n; n = m; meet(old, n); }   // …or join from the side
+    const wide = Math.min(w, 760), tx = Math.sin(clock * .21) * wide * .13 + Math.sin(clock * .53) * wide * .07, ty = -45 + Math.sin(clock * .29) * 38 - lift, tz = Math.sin(clock * .17) * 50, room = 15 * Math.cbrt(2200 / n), t = clock * .35, cruise = 88 + 40 * energy;
+    if (falcon) { falcon.t += dt; falcon.x += falcon.vx * dt; falcon.y += falcon.vy * dt; falcon.vy += (falcon.t < 1.1 ? (ty - falcon.y) * 3 - falcon.vy * 1.5 : -130) * dt; if (Math.abs(falcon.x) > w / 2 + 160) falcon = null; }
+    for (let i = 0; i < n; i++) {
+      const a = i * 3, x = P[a], y = P[a + 1], z = P[a + 2]; let mx = 0, my = 0, mz = 0, ux = 0, uy = 0, uz = 0, px = 0, py = 0, pz = 0, far = 0, slot = 0;
+      for (let k = 0; k < NEAR; k++) {
+        const j = friends[i * NEAR + k] * 3, dx = P[j] - x, dy = P[j + 1] - y, dz = P[j + 2] - z, d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > far) { far = d2; slot = k; }
+        mx += dx; my += dy; mz += dz; ux += V[j]; uy += V[j + 1]; uz += V[j + 2];
+        if (d2 < room * room && d2 > .001) { const d = Math.sqrt(d2), q = (room - d) / d; px -= dx * q; py -= dy * q; pz -= dz * q; }
+      }
+      // Who is nearest? Look at the friends of a friend: closer than my furthest friend? Then watch that one instead.
+      for (let k = 0; k < 4; k++) {
+        const j = k ? friends[friends[i * NEAR + Math.floor(Math.random() * NEAR)] * NEAR + Math.floor(Math.random() * NEAR)] : Math.floor(Math.random() * n); if (j === i) continue;
+        const dx = P[j * 3] - x, dy = P[j * 3 + 1] - y, dz = P[j * 3 + 2] - z, d2 = dx * dx + dy * dy + dz * dz; if (d2 >= far) continue;
+        let known = false; for (let q = 0; q < NEAR; q++) if (friends[i * NEAR + q] === j) known = true;
+        if (!known) { friends[i * NEAR + slot] = j; far = 0; for (let q = 0; q < NEAR; q++) { const f = friends[i * NEAR + q] * 3, D = (P[f] - x) ** 2 + (P[f + 1] - y) ** 2 + (P[f + 2] - z) ** 2; if (D > far) { far = D; slot = q; } } }
+      }
+      let vx = V[a], vy = V[a + 1], vz = V[a + 2];
+      let ax = (ux / NEAR - vx) * 2.4 + mx / NEAR * .4 + px * 7, ay = (uy / NEAR - vy) * 2.4 + my / NEAR * .4 + py * 7, az = (uz / NEAR - vz) * 2.4 + mz / NEAR * .4 + pz * 7;
+      const dx = tx - x, dy = ty - y, dz = tz - z, off = Math.sqrt(dx * dx * .35 + dy * dy * 2.2 + dz * dz) + 1, home = .1 + Math.max(0, off - 105) * .024;      // the roost keeps them together
+      ax += dx * home * .75; ay += dy * home * 1.5; az += dz * home * 1.4;
+      ax += (Math.sin(y * .024 + t) + .6 * Math.sin(z * .021 - t)) * 105; ay += (Math.sin(z * .022 - t) * .6 + .7 * Math.sin(x * .017 + t * .8)) * 88; az += (Math.sin(x * .019 - t * .7) + .5 * Math.sin(y * .03 + t)) * 80;      // gusts of wind
+      if (falcon) { const fx = x - falcon.x, fy = y - falcon.y, fz = z * .5, d = Math.sqrt(fx * fx + fy * fy + fz * fz) + 1; if (d < 85) { const q = (85 - d) / d * 34; ax += fx * q; ay += fy * q; az += fz * q; } }
+      vx += ax * dt; vy += ay * dt; vz += az * dt; const v = Math.sqrt(vx * vx + vy * vy + vz * vz) + .01, g = 1 + (Math.min(v, cruise * 2.2) / v * .35 + cruise / v * .65 - 1) * Math.min(1, dt * 3);
+      V[a] = vx *= g; V[a + 1] = vy *= g; V[a + 2] = vz *= g; P[a] = x + vx * dt; P[a + 1] = y + vy * dt; P[a + 2] = z + vz * dt;
+    }
+  }
+  function evening(W, H, key) {                                       // the sky and the roofs, painted once
+    sky = document.createElement('canvas'); sky.width = W; sky.height = H; sky.key = key; const g = sky.getContext('2d'), p = coloursOf(S.palette);
+    const stops = S.tint ? [blend(p[0], '#000000', .72), blend(p[0], '#000000', .42), blend(p[3], '#000000', .2), p[1], blend(p[1], '#ffffff', .35)] : ['#1d2a4d', '#55567f', '#b8707b', '#f0975f', '#ffd083'];
+    let l = g.createLinearGradient(0, 0, 0, H * .94); stops.forEach((c, i) => l.addColorStop([0, .3, .56, .8, 1][i], c)); g.fillStyle = l; g.fillRect(0, 0, W, H);
+    l = g.createRadialGradient(W * .66, H * .95, 0, W * .66, H * .95, H * .75); l.addColorStop(0, '#fff3b8aa'); l.addColorStop(1, '#ffd08300'); g.fillStyle = l; g.fillRect(0, 0, W, H);
+    const u = H / 720, roof = (x, wide, high) => g.rect(x * W - wide * u / 2, H - high * u, wide * u, high * u + 1), tower = (x, wide, high) => { roof(x, wide, high); g.moveTo(x * W - wide * u * .62, H - high * u); g.lineTo(x * W, H - high * u - wide * u * 2.1); g.lineTo(x * W + wide * u * .62, H - high * u); };
+    g.fillStyle = '#120e1e'; g.beginPath(); g.moveTo(0, H); for (let i = 0; i <= 160; i++) g.lineTo(i / 160 * W, H - (40 + 9 * Math.abs(Math.sin(i * .9) * Math.sin(i * 2.3)) + 5 * Math.sin(i * .11)) * u); g.lineTo(W, H);
+    [[.07, 90, 76], [.16, 70, 92], [.24, 120, 64], [.36, 80, 78], [.5, 130, 60], [.61, 64, 84], [.77, 110, 90], [.93, 120, 72]].forEach(a => roof(...a)); tower(.125, 24, 128); tower(.845, 28, 150); g.fill();
+    g.fillStyle = '#ffce7a'; for (const [x, y] of [[.062, 52], [.166, 66], [.243, 40], [.355, 50], [.49, 38], [.515, 38], [.612, 58], [.76, 62], [.78, 44], [.93, 46]]) g.fillRect(x * W, H - y * u, 4 * u, 6 * u);
+  }
+  return {
+    grow(W, H) { w = W; h = H; n = wanted(); const r = Math.min(150, w * .3); for (let i = 0; i < n; i++) { const a = Math.random() * TAU, q = Math.sqrt(Math.random()) * r; born(i, Math.cos(a) * q, -45 + some(-40, 40), Math.sin(a) * q * .6); } meet(0, n); falcon = null; for (let i = 0; i < 45; i++) fly(1 / 30); },
+    ready() { for (let i = 0; i < 90; i++) fly(1 / 30); },
+    step(dt) { owed += dt; if (owed >= 1 / 30) { fly(owed); owed = 0; } },
+    beat() { if (ripple > .8) { ripple = 0; const a = Math.random() * TAU; rx = Math.cos(a); ry = Math.sin(a) * .5; } },
+    drop() { const d = Math.random() < .5 ? -1 : 1; falcon = { x: -d * (w / 2 + 120), y: -150, vx: d * (w + 240) / 2.6, vy: 90, t: 0 }; },
+    paint(c) {
+      const W = c.canvas.width, H = c.canvas.height, g = c.g, key = S.tint ? coloursOf(S.palette).join() : 'own'; if (!sky || sky.width !== W || sky.height !== H || sky.key !== key) evening(W, H, key);
+      g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(sky, 0, 0); const k = H / h, front = ripple * 300 - 190; g.lineCap = g.lineJoin = 'round';
+      for (let layer = 0; layer < 3; layer++) {                       // far birds first: smaller and paler
+        g.beginPath();
+        for (let i = 0; i < n; i++) {
+          const a = i * 3, z = P[a + 2], l = z > 35 ? 0 : z > -35 ? 1 : 2; if (l !== layer) continue;
+          const s = 480 / (480 + Math.max(-220, z)), X = W / 2 + P[a] * s * k, Y = H * .5 + P[a + 1] * s * k; if (X < -9 || Y < -9 || X > W + 9 || Y > H * .97) continue;
+          const vx = V[a], vy = V[a + 1], v = Math.sqrt(vx * vx + vy * vy + V[a + 2] * V[a + 2] * .5) + .1, hit = Math.abs(P[a] * rx + P[a + 1] * ry - front) < 26 ? 1.75 : 1, q = 2.3 * s * k * hit, dx = vx / v * q, dy = vy / v * q, up = .45 + .55 * Math.abs(Math.sin(flap + i * 1.7));
+          g.moveTo(X - dy * up - dx * .7, Y + dx * up - dy * .7); g.lineTo(X + dx * .75, Y + dy * .75); g.lineTo(X + dy * up - dx * .7, Y - dx * up - dy * .7); g.lineTo(X - dx * .12, Y - dy * .12);
+        }
+        g.fillStyle = ['#2b2440b8', '#1c1730e0', '#120e1ef8'][layer]; g.fill();
+      }
+      if (falcon) {
+        const d = Math.sign(falcon.vx), a = Math.atan2(falcon.vy, falcon.vx), beatWing = Math.sin(clock * 15) * .35 + .75; g.setTransform(k, 0, 0, k, W / 2 + falcon.x * k, H * .5 + falcon.y * k); g.rotate(a); g.scale(1, d); g.fillStyle = '#0c0916'; g.beginPath();
+        g.moveTo(17, 0); g.quadraticCurveTo(8, -5, -10, -3); g.lineTo(-22, -5); g.lineTo(-22, 4); g.lineTo(-10, 3); g.quadraticCurveTo(8, 5, 17, 0); g.fill(); g.beginPath(); g.moveTo(8, -1); g.quadraticCurveTo(4, -24 * beatWing - 6, -16, -34 * beatWing - 6); g.quadraticCurveTo(-8, -10 * beatWing, -6, 1); g.moveTo(6, 1); g.quadraticCurveTo(0, 16 * beatWing + 4, -18, 24 * beatWing + 4); g.quadraticCurveTo(-10, 8, -6, 0); g.fill();
+      }
+    }
+  };
+}
+
+/* ───────────── FLOATING INK ─────────────
+   Suminagashi: drops of ink on water, stirred by breath. A new drop with radius r pushes every point P around it away from its
+   centre C, so that no ink is lost:   P  becomes  C + (P - C) * sqrt(1 + r² / |P - C|²)      (Jaffer, "Dropping paint").
+   Every colour is an outline, so the colours never mix however long the music stirs them. */
+function marble() {
+  const INKS = ['#f6ecd6', '#1f8a92', '#e8422c', '#f6ecd6', '#223478', '#f0ac30', '#f6ecd6', '#e8422c', '#f0969a', '#1f8a92', '#f6ecd6', '#223478'], WATER = '#0a1026';
+  let w = 0, h = 0, drops = [], wells = [], clock = Math.random() * 99, owed = 0, next = 0, turn = 0, wait = 0, whirls = [], points = 0, at = 0, rest = 0;
+  const colour = i => i === 0 ? WATER : S.tint ? tinted()[(i - 1) % 12] : INKS[(i - 1) % 12];
+  const tinted = () => { const [a, b, c, d] = coloursOf(S.palette), cream = blend(b, '#ffffff', .82); return [cream, a, c, cream, blend(d, '#000000', .5), b, cream, d, blend(a, '#ffffff', .4), c, cream, blend(a, '#000000', .45)]; };
+  function add(x, y, r) {
+    const n = 44; let col = next++ % 3 === 1 ? 0 : 1 + turn++ % 12; const p = []; for (let i = 0; i < n; i++) { const a = i / n * TAU; p.push(x + Math.cos(a), y + Math.sin(a)); }
+    drops.push({ p, col, x, y, now: 1, r, fade: 1 });
+  }
+  const spots = () => { const m = w < 560 ? 3 : 4; wells = Array.from({ length: m }, (_, i) => ({ x: w * (.2 + .6 * (i + .5) / m) + some(-20, 20), y: h * (w < 560 ? .2 + .6 * (i + .5) / m : i % 2 ? .66 : .34) + some(-25, 25), k: some(0, 9) })); };
+  function stir(dt) {
+    clock += dt; wait -= dt;
+    for (const d of drops) if (d.now < d.r) {                         // a drop spreads in about half a second and pushes everything aside
+      const to = Math.min(d.r, d.now + (d.r - d.now) * soft(dt, 7) + dt * 3), more = to * to - d.now * d.now; d.now = to;
+      for (const o of drops) { const p = o.p; for (let i = 0; i < p.length; i += 2) { const x = p[i] - d.x, y = p[i + 1] - d.y, q = Math.sqrt(1 + more / (x * x + y * y + .01)); p[i] = d.x + x * q; p[i + 1] = d.y + y * q; }
+        if (o !== d && o.now < o.r) { const x = o.x - d.x, y = o.y - d.y, q = Math.sqrt(1 + more / (x * x + y * y + .01)); o.x = d.x + x * q; o.y = d.y + y * q; } }
+    }
+    const push = (3 + 30 * (analyser && !posing ? mid.value : .35) * (asleep() ? 0 : 1)) * dt, a = clock * .13, b = clock * .09, c = clock * .21;
+    for (const v of whirls) v.left -= dt; whirls = whirls.filter(v => v.left > 0);
+    const drift = d => { for (let i = 0; i < d.length; i += 2) {      // stirring only moves the water round, it never squeezes it
+      const x = d[i], y = d[i + 1]; if (x < -260 || y < -260 || x > w + 260 || y > h + 260) continue;
+      let X = Math.cos(y * .0155 + a) + .55 * Math.cos(y * .034 - b * 2 + x * .011), Y = Math.cos(x * .0135 - b + 2) - .178 * Math.cos(y * .034 - b * 2 + x * .011) + .5 * Math.cos(x * .031 + c);
+      X *= push; Y *= push;
+      for (const v of whirls) { const dx = x - v.x, dy = y - v.y, s = v.power * Math.min(1, v.left) * Math.exp(-(dx * dx + dy * dy) / v.size) * dt; X -= dy * s; Y += dx * s; }
+      d[i] = x + X; d[i + 1] = y + Y;
+    } };
+    for (const d of drops) { drift(d.p); if (d.now < d.r) { const c = [d.x, d.y]; drift(c); [d.x, d.y] = c; } }
+    tidy();
+  }
+  /* Stretched outlines get extra points, crowded ones lose some. What floated away is forgotten. */
+  function tidy() {
+    const crowd = clamp(points / 6000, 1, 3), many = points > 8000 * Math.max(.5, load); points = 0;      // straight stretches need few points, bends need more
+    drops = drops.filter((d, at) => {
+      const p = d.p, out = []; let seen = false, inside = false;
+      for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+        const x = p[i], y = p[i + 1], X = p[j], Y = p[j + 1]; if (x > -20 && x < w + 20 && y > -20 && y < h + 20) seen = true;
+        if ((y > h / 2) !== (Y > h / 2) && w / 2 < (X - x) * (h / 2 - y) / (Y - y) + x) inside = !inside;
+      }
+      if (!seen) { let l = 1e9, r = -1e9, t = 1e9, b = -1e9; for (let i = 0; i < p.length; i += 2) { l = Math.min(l, p[i]); r = Math.max(r, p[i]); t = Math.min(t, p[i + 1]); b = Math.max(b, p[i + 1]); } if (r < 0 || l > w || b < 0 || t > h) return false; }
+      let lx = p[p.length - 2], ly = p[p.length - 1];
+      for (let i = 0; i < p.length; i += 2) {
+        const x = p[i], y = p[i + 1], L = Math.hypot(x - lx, y - ly), near = x > -30 && x < w + 30 && y > -30 && y < h + 30, j = (i + 2) % p.length, ex = p[j] - x, ey = p[j + 1] - y, bend = Math.abs((x - lx) * ey - (y - ly) * ex) / (L * Math.hypot(ex, ey) + .01), most = near ? (bend > .22 ? 5 : 14) * crowd : 90;
+        if (L < most * .28 && p.length - i + out.length > 40) continue;
+        if (L > most && d.now > 4) out.push((x + lx) / 2, (y + ly) / 2);
+        out.push(x, y); lx = x; ly = y;
+      }
+      d.p = out; points += out.length / 2;
+      const over = drops.length - Math.round(amount(34, 70, 120) * Math.max(.5, load)); if (at < over || many && at < drops.length * .2) d.fade -= .025; else if (d.fade < 1) d.fade -= .02;      // the oldest ink slowly dissolves
+      return d.fade > 0;
+    });
+  }
+  function dropInk(force) {
+    if (wait > 0 || asleep()) return; wait = .3; if (--rest < 1) { rest = 4 + Math.floor(Math.random() * 4); at = (at + 1 + Math.floor(Math.random() * (wells.length - 1))) % wells.length; } const v = wells[at], t = clock * .11 + v.k;
+    add(v.x + Math.sin(t) * 12, v.y + Math.cos(t * 1.3) * 12, (20 + 20 * force) * (w < 560 ? .85 : 1));
+  }
+  const live2 = s => { for (let i = 0; i < s * 15; i++) { if (i % 6 === 0) { wait = 0; dropInk(.4 + .5 * Math.random()); } stir(1 / 15); } };
+  return {
+    grow(W, H) { w = W; h = H; drops = []; whirls = []; points = 0; spots(); live2(9); }, ready() { live2(8); },
+    step(dt) { owed += dt; if (owed >= 1 / 30) { stir(Math.min(owed, .05)); owed = 0; } },
+    beat(force) { dropInk(force); },
+    drop() {                                                          // one big drop, and a deep breath over the water
+      wait = 0; add(w * some(.35, .65), h * some(.35, .65), 78); const s = Math.random() < .5 ? -1 : 1; whirls.push({ x: w * some(.2, .4), y: h * some(.3, .7), power: 2.3 * s, size: 9000, left: 2.6 }, { x: w * some(.6, .8), y: h * some(.3, .7), power: -2.3 * s, size: 9000, left: 2.6 }); if (Math.random() < .5) spots();
+    },
+    paint(c) {
+      const g = c.g; g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = WATER; g.fillRect(0, 0, c.canvas.width, c.canvas.height); g.setTransform(c.zoom, 0, 0, c.zoom, (c.canvas.width - c.w * c.zoom) / 2, (c.canvas.height - c.h * c.zoom) / 2);
+      for (const d of drops) { const p = d.p, n = p.length; g.globalAlpha = Math.max(0, d.fade); g.fillStyle = colour(d.col); g.beginPath(); g.moveTo((p[n - 2] + p[0]) / 2, (p[n - 1] + p[1]) / 2); for (let i = 0; i < n; i += 2) { const j = (i + 2) % n; g.quadraticCurveTo(p[i], p[i + 1], (p[i] + p[j]) / 2, (p[i + 1] + p[j + 1]) / 2); } g.fill(); }
+      g.globalAlpha = 1;
+    }
+  };
+}
+
 /* ───────────── ON STAGE ─────────────
    Every art scene keeps its own cast, so the monkeys are still there when their scene comes round again. */
-const FIGURES = { monkeys, cats, herons, heads }, cast = {};
-let thrifty = false, slow = 0;                                                      // drawing takes too long on this device? then make fewer drawings
+const FIGURES = { monkeys, cats, herons, heads, sand, starlings, marble }, cast = {};
+let thrifty = false, slow = 0, load = 1;                                                      // drawing takes too long on this device? then make fewer drawings
 function figure(id) { return cast[id] ??= { move: FIGURES[id](), canvas: document.createElement('canvas'), w: 0, h: 0, owed: 0, due: 1, count: 0, tex: null }; }
 function fit(c, W, H) {
   if (c.canvas.width !== W || c.canvas.height !== H || !c.g) { c.canvas.width = W; c.canvas.height = H; c.g = c.canvas.getContext('2d', { alpha: false }); c.due = 1; }
@@ -2100,6 +2325,7 @@ function fit(c, W, H) {
   c.zoom = Math.min(H / 400, W / 440); c.w = W / c.zoom; c.h = H / c.zoom; c.move.grow(c.w, c.h);
 }
 function draw(c, id = S.art) {
+  if (c.move.paint) return c.move.paint(c);
   const style = STYLES[id], g = c.g; c.count++;
   wobble = Math.floor((c.age ?? 0) * 8); seed = 1 + wobble * 7919 % 2147483000; rough = style.rough; inks = inksOf(id);
   c.move.parts(); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = BLACK; g.fillRect(0, 0, c.canvas.width, c.canvas.height);
@@ -2130,7 +2356,8 @@ function hear(dt, speed, stage) {
       fit(c, d.w, d.h); if (go) c.move.drop(); else if (hit) c.move.beat(beatNow ? bands.bass.raw : .5);
       for (c.owed += dt * rate; c.owed >= STEP; c.owed -= STEP) c.move.step(STEP);
       if (slow > 14 || frameTime > .03) thrifty = true; else if (slow < 8 && frameTime < .019) thrifty = false;       // busy laptop? then 20 drawings a second
-      c.age = (c.age ?? 0) + dt; c.due += dt * (thrifty ? 20 : DRAWINGS); if (c.due >= .97) { c.due = Math.max(0, c.due - 1) % 1; draw(c); send(c); slow += (performance.now() - t0 - slow) * .08; }
+      c.age = (c.age ?? 0) + dt; c.due += dt * (thrifty ? 20 : DRAWINGS); if (c.due >= .97) { c.due = Math.max(0, c.due - 1) % 1; draw(c); send(c); slow += (performance.now() - t0 - slow) * .08;
+        load = clamp(load + (slow > 14 ? -.03 : slow < 8 ? .008 : 0), .35, 1); }                         // still too slow? fewer grains, birds and drops
     } catch (e) { console.error(e); c.owed = 0; c.move.grow(c.w, c.h); }        // a figure tripped: start it again, the show goes on
   }
   return go;
@@ -2139,11 +2366,11 @@ function hear(dt, speed, stage) {
 function still(id, W, H) {
   const c = { move: FIGURES[id](), canvas: document.createElement('canvas'), w: 0, h: 0, count: 5 }, keep = [bass.value, mid.value, energy, rate];
   posing = true; bass.value = .5; mid.value = .6; energy = .5; rate = 1;
-  fit(c, W, H); for (let i = 1; i <= 300; i++) { c.move.step(STEP); if (i % 60 === 0) c.move.beat(.8); } draw(c);
+  fit(c, W, H); if (c.move.ready) c.move.ready(); else for (let i = 1; i <= 300; i++) { c.move.step(STEP); if (i % 60 === 0) c.move.beat(.8); } draw(c);
   posing = false; [bass.value, mid.value, energy, rate] = keep;
   return c.canvas;
 }
-return { figure, hear, still, styles: STYLES, lost() { for (const id in cast) { cast[id].tex = null; cast[id].sent = ''; cast[id].due = 1; } }, press() { if (!pressed) pressed = real + 2; }, redraw() { for (const id in cast) cast[id].due = 1; } };
+return { figure, hear, still, picture: id => { const c = cast[id]; if (c) { draw(c); return c.canvas; } }, styles: STYLES, lost() { for (const id in cast) { cast[id].tex = null; cast[id].sent = ''; cast[id].due = 1; } }, press() { if (!pressed) pressed = real + 2; }, redraw() { for (const id in cast) cast[id].due = 1; } };
 })();
 
 /* ═════════════ NEW YEAR ═════════════
@@ -2282,7 +2509,7 @@ function paintFrame(ms) {
     freeDeck(decks[1]); decks[1] = deckFor(waiting); waiting = null;
     blend = 0; wipe = calm.matches ? 0 : Math.floor(Math.random() * 3); moving = true;
   }
-  if (ART.hear(dt, step / dt, decks) && sceneById(S.scene).art && !S.chaos) newStyle();
+  if (ART.hear(dt, step / dt, decks) && sceneById(S.scene).art && !sceneById(S.scene).nature && !S.chaos) newStyle();
   for (const [i, d] of decks.entries()) try { advance(d, shared, values); } catch (e) {     // this device can't paint this scene: skip it from now on
     if (gl.isContextLost()) return;
     console.error(d.id, e); broken.add(d.id); const id = pool().find(x => x !== d.id && programs[x]?.ok) || 'halo';
@@ -2422,7 +2649,7 @@ function surprise() {
     speed: r(.5, 1.8), trails: r(.3, .9), spin: Math.random() < .5 ? 0 : r(-.5, .5), mirror: Math.random() < .55 ? 0 : pickOne(MIRRORS), zoom: r(.85, 1.5),
     punch: r(.1, .9), drift: r(.3, 2.5), glow: r(.3, 1), vivid: 1, bright: S.bright, grain: 0, retro: S.retro, art: other(ARTS, S.art), tint: Math.random() < .3
   });
-  toast(sceneById(S.scene).name + ' in ' + (sceneById(S.scene).art ? ART.styles[S.art].name : PALETTES[S.palette][0]).toLowerCase(), true);
+  toast(sceneById(S.scene).name + ' in ' + (sceneById(S.scene).art && !sceneById(S.scene).nature ? ART.styles[S.art].name : PALETTES[S.palette][0]).toLowerCase(), true);
 }
 
 /* ═════════════ 5. SETTINGS PANEL ═════════════ */
@@ -2476,7 +2703,11 @@ function choice(k, label, options, after) {
 const hint = t => el('p', { className: 'hint', textContent: t }), title = t => el('h3', { textContent: t });
 
 const restyle = () => { ART.redraw(); if (gl && !$('panel').hidden) thumbQueue.push(...SCENES.filter(s => s.art && !thumbQueue.includes(s.id)).map(s => s.id)); };
-const pressDrop = () => { if (!sceneById(S.scene).art) return toast('Choose an art scene first'); ART.press(); toast('Here it comes…'); };
+const savePicture = () => {
+  const c = sceneById(S.scene).art && ART.picture(S.scene); if (!c) return toast('Choose an art or nature scene first');
+  c.toBlob(b => { const a = el('a', { href: URL.createObjectURL(b), download: S.scene + '.png' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast('Picture saved'); });
+};
+const pressDrop = () => { if (!sceneById(S.scene).art) return toast('Choose an art or nature scene first'); ART.press(); toast('Here it comes…'); };
 const gallery = list => el('div', { className: 'scenes' }, ...list.map(s => {
     const b = el('button', { onclick: () => goTo(s.id) }, el('canvas', { id: 'thumb-' + s.id, width: 240, height: 150, attrs: { 'aria-hidden': 'true' } }), s.name);
     const c = el('input', { type: 'checkbox', id: 'pool-' + s.id, attrs: { 'aria-label': s.name + ' in the rotation' }, onchange: () => change('pool', c.checked ? [...S.pool, s.id] : S.pool.filter(x => x !== s.id)) });
@@ -2488,10 +2719,13 @@ const TABS = {
     title('Super random'), hint('Keeps switching scenes, colours, mirrors, motion, painting styles, Busy, Fill and oldschool styles on the beat. Switch it off to get your own look back.'),
     el('button', { id: 'chaosBig', onclick: () => setChaos(!S.chaos) }), slider('pace'),
     title('Art'), hint('Figures that dance to your music. Tap a picture to show it. The tick decides whether it joins the rotation.'),
-    gallery(SCENES.filter(s => s.art)),
+    gallery(SCENES.filter(s => s.art && !s.nature)),
     choice('art', 'Painting style', ARTS.map(k => [k, ART.styles[k].name]), restyle),
-    check('newStyle', 'New style on every big drop'), check('tint', 'Paint them in my colours', restyle),
-    el('button', { textContent: 'Play a drop', onclick: () => pressDrop() }),
+    check('newStyle', 'New style on every big drop'),
+    title('Nature'), hint('Real physics: sand on a singing plate, a flock where every bird follows seven others, and ink that floats on water.'),
+    gallery(SCENES.filter(s => s.nature)),
+    check('tint', 'Paint art and nature in my colours', restyle),
+    el('div', { className: 'row' }, el('button', { textContent: 'Play a drop', onclick: () => pressDrop() }), el('button', { textContent: 'Save this picture', onclick: () => savePicture() })),
     title('Music'),
     gallery(SCENES.filter(s => !s.art)),
     title('Rotation'), check('auto', 'Change scenes by itself'), slider('every'), check('shuffle', 'Shuffle the order'), check('onBeat', 'Wait for a beat'),
@@ -2515,7 +2749,7 @@ const TABS = {
     dial('busy', 'How fast everything moves.'), dial('fill', 'How much there is to see: more lines, stars, tiles or sparks.'),
     hint('At 50% a scene looks the way it was designed. Super random always uses both, also when they are switched off here.'),
     title('Fine-tuning'),
-    hint('Mirrors, rotation, zoom, beat kick and trails are for the music scenes. The art figures always stay upright and whole.'),
+    hint('Mirrors, rotation, zoom, beat kick and trails are for the music scenes. Art and nature always stay upright and whole.'),
     slider('speed'), slider('trails'), slider('punch'), slider('spin'), slider('zoom'),
     choice('mirror', 'Mirrors', MIRRORS.map(m => [m, m ? String(m) : 'Off'])),
     choice('quality', 'Picture quality', [['auto', 'Beamer'], ['sharp', 'Sharp'], ['fast', 'Fast']], () => { details = {}; resize(); decks = decks.map(d => { freeDeck(d); return deckFor(d.id); }); }),
@@ -2722,7 +2956,7 @@ const KEYS = {
   z: () => { if (undo) wear(undo, 'Back to ' + sceneById(undo.scene).name); }, b: toggleBlack, s: () => panel($('panel').hidden),
   m: () => { change('mirror', MIRRORS[(MIRRORS.indexOf(S.mirror) + 1) % MIRRORS.length]); toast((S.mirror ? S.mirror + ' mirrors' : 'Mirrors off') + (sceneById(S.scene).art ? ', for the music scenes' : '')); },
   o: () => { const all = Object.keys(RETRO); change('retro', all[(all.indexOf(S.retro) + 1) % all.length]); toast(S.retro === 'off' ? 'Oldschool off' : RETRO[S.retro]); },
-  p: () => { newStyle(true); restyle(); toast('Style: ' + ART.styles[S.art].name); }, d: () => pressDrop(),
+  p: () => { if (sceneById(S.scene).nature) return toast('Painting styles are for the art figures'); newStyle(true); restyle(); toast('Style: ' + ART.styles[S.art].name); }, d: () => pressDrop(),
   1: () => flip('busy'), 2: () => flip('fill'),
   ' ': () => pauseSource?.()
 };
