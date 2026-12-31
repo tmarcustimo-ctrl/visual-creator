@@ -506,7 +506,7 @@ vec3 scene(vec2 q) {
 // The art scenes. Their picture is painted by the figures in the ART part further down, so the shader only has to show it.
 ...[['monkeys', 'Monkeys'], ['cats', 'Long cats'], ['herons', 'Herons'], ['heads', 'Odd heads']].map(([id, name]) => ({ id, name, art: true, glsl: `
 uniform sampler2D picture;
-vec3 scene(vec2 q) { return texture2D(picture, uv).rgb; }` }))
+vec3 scene(vec2 q) { return texture2D(picture, vec2(uv.x, 1. - uv.y)).rgb; }` }))
 ];
 
 /* ═════════════ COLOURS, STARTING LOOKS AND SLIDERS ═════════════ */
@@ -804,7 +804,7 @@ function useStream(stream, lost) {
   openAudio();
   audio.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(analyser);  // not to the speakers: no squeal
   stopSource = () => stream.getTracks().forEach(t => t.stop());
-  stream.getTracks().forEach(t => t.onended = () => { if (lost) { stop(); say(lost); } else micAgain(stopSource); });
+  stream.getTracks().forEach(t => t.onended = () => { if (lost) toast(lost + ' Press Stop to choose another sound.', 8000); else micAgain(stopSource); });
   begin();
 }
 
@@ -813,7 +813,7 @@ function micAgain(was) {
   toast('Microphone lost, trying again', 4000); micId = '';
   const retry = async () => {
     if (stopSource !== was) return;                // you pressed stop, or chose another sound
-    try { const stream = await navigator.mediaDevices.getUserMedia({ audio: RAW }); if (stopSource !== was) return stream.getTracks().forEach(t => t.stop()); useStream(stream, null); toast('Microphone is back'); } catch { setTimeout(retry, 3000); }
+    try { const stream = await navigator.mediaDevices.getUserMedia({ audio: RAW }); if (stopSource !== was) return stream.getTracks().forEach(t => t.stop()); useStream(stream, null); stopSource.mic = true; toast('Microphone is back'); } catch { setTimeout(retry, 3000); }
   };
   setTimeout(retry, 1000);
 }
@@ -822,7 +822,7 @@ async function startMic() {
     return say('This browser only allows the microphone on a secure (https) page.');
   $('mic').disabled = true;
   try {
-    useStream(await navigator.mediaDevices.getUserMedia({ audio: { ...RAW, ...(micId && { deviceId: { exact: micId } }) } }), null);
+    useStream(await navigator.mediaDevices.getUserMedia({ audio: { ...RAW, ...(micId && { deviceId: { exact: micId } }) } }), null); stopSource.mic = true;
   } catch (e) {
     micId = '';
     if (audio) return toast('That microphone could not be opened');
@@ -918,7 +918,7 @@ const bands = {
   treble: { from: 2500, to: 9000, weight: 5, gain: 'trebleGain' }  // cymbals, "s" sounds. Naturally quiet, so boosted
 };
 const BANDS = Object.values(bands);
-for (const b of BANDS) Object.assign(b, { value: 0, peak: 0, noise: 0 });
+for (const b of BANDS) Object.assign(b, { value: 0, peak: 0, noise: 0, low: 0, raw: 0 });
 
 const SILENCE = 0.008;                       // anything quieter than this counts as a silent room
 const PITCHES = 128, ROWS = 128;             // detail of the spectrum, and how many moments we remember
@@ -929,7 +929,7 @@ const specPixels = new Uint8Array(PITCHES * 2);
 let pitchTop = 0, pulse = 0, beats = 0, beatNow = false, bassAverage = 0, lastBeat = 0, waveGain = 1, calmLevel = 0, quietFor = 0, dropNow = false;
 
 function forget() {                          // start fresh when the sound source changes
-  for (const b of BANDS) b.peak = b.noise = 0;
+  for (const b of BANDS) b.peak = b.noise = b.low = 0;
   pitchNoise.fill(0); pitchTop = 0; waveGain = 1;
 }
 
@@ -937,19 +937,27 @@ function listen(dt, now) {
   if (analyser) {
     analyser.getFloatFrequencyData(spectrum);        // loudness per pitch, in decibels
     analyser.getFloatTimeDomainData(samples);        // the raw sound wave
+    if (!Number.isFinite(samples[0] + spectrum[9]) && spectrum[9] !== -Infinity) { spectrum.fill(-200); samples.fill(0); }
     for (let i = 0; i < 1024; i++) spectrum[i] = 10 ** (Math.max(spectrum[i], -200) / 20);   // decibels to plain loudness
   } else { spectrum.fill(0); samples.fill(0); }
   const hz = (audio?.sampleRate || 48000) / 2048;    // width of one spectrum step
   const rise = 40 - 30 * S.smooth, fall = 10 - 8 * S.smooth;   // jump up fast, sink back slowly
   const learn = 1 - Math.exp(-dt / 30);
 
+  let heard = 0;
   for (const b of BANDS) {
     let energy = 0;
     for (let i = Math.ceil(b.from / hz), end = Math.min(1023, b.to / hz); i <= end; i++) energy += spectrum[i] ** 2;
     const loud = Math.sqrt(energy) * b.weight;
     b.noise = loud < b.noise ? loud : b.noise + (loud - b.noise) * learn;   // learn steady noise (a beamer fan) and subtract it
     b.loud = Math.max(0, loud - b.noise);
-    b.peak = Math.max(b.loud, b.peak * Math.exp(-dt / 8));                  // remember the loudest recent moment: adapts to the volume
+    heard = Math.max(heard, b.loud);
+  }
+  for (const b of BANDS) {
+    // Remember the loudest recent moment, to adapt to the volume. A clap counts only a little, and if the music stays
+    // far below the old peak (someone cheered, or turned the volume down) we forget that peak within a second or two.
+    const low = b.loud < b.peak * .3; b.low = low && heard > SILENCE * .3 ? b.low + dt : low ? b.low : 0;
+    if (b.loud > b.peak) b.peak += (b.loud - b.peak) * (1 - Math.exp(-dt / .1)); else b.peak *= Math.exp(-dt / (b.low > .8 ? .7 : 8));
   }
   const loudest = Math.max(...BANDS.map(b => b.peak));
   for (const b of BANDS) {
@@ -974,7 +982,7 @@ function listen(dt, now) {
     pitchPeak[i] = Math.max(pitchNow[i], pitchPeak[i] - dt * .35);
     specPixels[i] = pitchNow[i] * 255; specPixels[i + PITCHES] = pitchPeak[i] * 255;
   }
-  pitchTop = Math.max(top, pitchTop * Math.exp(-dt / 8));
+  pitchTop = top > pitchTop ? pitchTop + (top - pitchTop) * (1 - Math.exp(-dt / .1)) : pitchTop * Math.exp(-dt / (top < pitchTop * .3 && top > SILENCE * .15 ? 1 : 8));
 
   // A beat = bass that is suddenly well above its recent average.
   const kick = bands.bass.raw;
@@ -1006,7 +1014,8 @@ function listen(dt, now) {
    Two "decks", like a DJ: one shows the current scene, the other fades in the next. */
 
 let stage = null, stageView = null;            // the beamer window, and the canvas inside it
-const canvas = $('view'), calm = matchMedia('(prefers-reduced-motion: reduce)');
+let canvas = $('view');
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
 let gl, parallel, show, old, glyphTex, screen, programs = {}, shared = {}, sample = {}, decks = [], textTex;
 let blend = 0, wipe = 0, moving = false, waiting = null, head = 0, rowClock = 0;
 
@@ -1174,7 +1183,7 @@ function drawText(big = '', small = '') {
    1. A figure (monkeys, cats, herons, heads) moves in small steps and turns itself into a list of parts.
    2. A style (paper, chalk, woodcut, scribble, puppets) decides how those parts are painted. */
 const ART = (() => {
-const TAU = 2 * Math.PI, STEP = 1 / 120, DRAWINGS = 24;
+const TAU = 2 * Math.PI, STEP = 1 / 120, DRAWINGS = 30;             // 30 fits evenly in a 60 Hz screen, so the movement doesn't judder
 const mix = (a, b, t) => a + (b - a) * t, ease = t => { t = clamp(t); return t * t * (3 - 2 * t); };
 const any = l => l[Math.floor(Math.random() * l.length)], some = (a, b) => a + Math.random() * (b - a);
 const soft = (dt, speed) => 1 - Math.exp(-dt * speed);             // how far to glide towards a goal in this step
@@ -1193,15 +1202,15 @@ const bass = { value: 0 }, mid = { value: 0 }, wave = new Float32Array(64);
 let energy = .35, silence = 0, tempo = .5, gaps = [], real = 0, lastBeat = 0, counted = 0, pressed = 0, rate = 1, posing = false;
 const pace = () => rate;
 const amount = (few, normal, many) => Math.round(live.fill < .5 ? mix(few, normal, live.fill * 2) : mix(normal, many, live.fill * 2 - 1));
-const asleep = () => !posing && analyser && silence > 5;
-const building = () => !posing && (pressed > real || analyser && gaps.length >= 4 && quietFor > .55 && quietFor < 8 && !asleep());   // the bass dropped out: something is coming
+const asleep = () => !posing && analyser && silence > 12;
+const building = () => !posing && (pressed > real || analyser && gaps.length >= 4 && quietFor > .7 && quietFor < 3 && mid.value + bass.value > .12 && !asleep());   // the bass dropped out: something is coming
 const lively = () => clamp(energy * .7 + live.busy * .6 - .1);
 
 /* The parts list */
-let ops = [];
+let ops = [], ids = 0;
 const limb = (pts, col, split) => ops.push({ k: 'limb', pts, col, split });
 const poly = (corners, col) => {                                   // extra points along long edges, so a style can make them wobble
-  const pts = []; corners.forEach(([x, y], i) => { const [X, Y] = corners[(i + 1) % corners.length], n = Math.max(1, Math.round(Math.hypot(X - x, Y - y) / 7)); for (let k = 0; k < n; k++) pts.push([mix(x, X, k / n), mix(y, Y, k / n)]); });
+  const pts = []; corners.forEach(([x, y], i) => { const [X, Y] = corners[(i + 1) % corners.length], n = clamp(Math.round(Math.hypot(X - x, Y - y) / 8), 1, 40); for (let k = 0; k < n; k++) pts.push([mix(x, X, k / n), mix(y, Y, k / n)]); });
   ops.push({ k: 'poly', pts, col });
 };
 const oval = (x, y, rx, ry, col, rot = 0) => poly(Array.from({ length: 18 }, (_, i) => {
@@ -1219,11 +1228,13 @@ function joint(ax, ay, bx, by, bone1, bone2, side) {
 /* Far things first. The camera drifts slowly, and near things slide past faster than far ones. */
 function compose(clock, things) {
   ops = [];
-  const camX = Math.sin(clock * .17) * 52 + Math.sin(clock * .071) * 20, camY = Math.sin(clock * .13 + 1) * 11;
-  for (const t of things.sort((a, b) => a.z - b.z)) {
+  const camX = Math.sin(clock * .17) * 32 + Math.sin(clock * .071) * 12, camY = Math.sin(clock * .13 + 1) * 9;
+  for (const t of things.sort((a, b) => a.z + (a.over || 0) - b.z - (b.over || 0))) {   // over: draw on top, without changing how far away it is
     const from = ops.length, x = camX * (.25 + t.z), y = camY * (.25 + t.z); t.draw();
-    for (let i = from; i < ops.length; i++) { const o = ops[i]; if (o.pts) for (const p of o.pts) { p[0] += x; p[1] += y; } else { o.x += x; o.y += y; } }
+    const id = t.who.id ??= ++ids;
+    for (let i = from; i < ops.length; i++) { const o = ops[i]; o.id = id * 101 + i - from; if (o.pts) for (const p of o.pts) { p[0] += x; p[1] += y; } else { o.x += x; o.y += y; } }
     if (ops[from]) ops[from].split = true;
+    for (let i = from; i < ops.length; i++) { const o = ops[i], p = o.pts ? o.pts[0] : [o.x, o.y]; if (!(Math.abs(p[0]) + Math.abs(p[1]) < 20000)) throw Error('figure lost'); }
   }
 }
 /* Small flying things in the background: birds for the monkeys, moths for the cats. They rise and fall with the melody. */
@@ -1233,7 +1244,7 @@ function flyers(few, normal, most, col, wing) {
   return {
     grow(W, H) { w = W; h = H; all = Array.from({ length: most }, (_, i) => make(i, some(0, w))); },
     step(dt) { for (let i = 0; i < all.length; i++) { const b = all[i]; b.flap += dt * (5 + energy * 9); b.lift += ((mid.value - .3) * 70 - b.lift) * soft(dt, 1.8); b.x += b.v * (1 + energy) * dt; if (b.x > w + 110) all[i] = make(b.n, -110 - some(0, 80)); } },
-    things: () => all.filter(b => b.on).map(b => ({ z: -.2, draw() {
+    things: () => all.filter(b => b.on).map(b => ({ who: b, z: -.2, draw() {
       const s = b.size, y = b.y - b.lift + Math.sin(b.flap * .13 + b.n) * 14, up = Math.sin(b.flap), W = (a, c, r) => [b.x + a * s, y + c * s, r * s];
       if (wing) { const o = .35 + .65 * Math.abs(up); limb([W(-3, 5, 1.6), W(3, -7, 2.2)], col); for (const d of [-1, 1]) limb([W(0, 0, 2), W(d * 11 * o, -9, 6.5), W(d * 15 * o, -13, 3)], col); return; }
       limb([W(-24, 3, 1.5), W(-8, 1, 5), W(10, -1, 5.5), W(20, -3, 4), W(29, -1, .8)], col);
@@ -1245,7 +1256,7 @@ function flyers(few, normal, most, col, wing) {
 /* ───────────── MONKEYS ─────────────
    They swing from vine to vine and plan every catch to land on the beat. On a drop they fly one big circle. */
 function monkeys() {
-  const N = 44, EDGE = 150;                                         // vines continue outside the picture, so monkeys can leave and come back
+  const N = 62, EDGE = 330;                                         // vines continue outside the picture, so monkeys can leave and come back
   let w = 711, h = 400, vines = [], leaves = [];
   const birds = flyers(1, 6, 14, 9);
   const nodeX = i => (i / (N - 1)) * (w + 2 * EDGE) - EDGE;
@@ -1281,7 +1292,7 @@ function monkeys() {
     return Math.max(.28, (lastBeat + k * half - real) * pace());
   }
 
-  const wanted = () => w < 560 ? amount(2, 5, 11) : amount(2, 6, 16);
+  const wanted = () => w < 560 ? amount(2, 6, 12) : amount(3, 7, 16);
   const sizeOf = i => SIZES[i % 6] * (w < 560 ? .92 : 1) * mix(1.12, .84, live.fill);          // more monkeys, a little smaller, so there is room to move
   function makeMonkey(i, hx, dir) {
     const vine = vines[i % vines.length], base = sizeOf(i), size = base * depth(vine.z);
@@ -1306,9 +1317,9 @@ function monkeys() {
       hired = clock;
       const back = monkeys.find(m => m.leaving);
       if (back) back.leaving = false;
-      else { let n = 0; while (monkeys.some(m => m.n === n)) n++; const left = Math.random() < .5; monkeys.push(makeMonkey(n, left ? -100 : w + 100, left ? 1 : -1)); }
+      else { let n = 0; while (monkeys.some(m => m.n === n)) n++; const left = Math.random() < .5; monkeys.push(makeMonkey(n, left ? -210 : w + 210, left ? 1 : -1)); }
     }
-    if (!ring) monkeys = monkeys.filter(m => !m.leaving || m.x > -120 && m.x < w + 120 || m.mode !== 'swing');
+    if (!ring) monkeys = monkeys.filter(m => !m.leaving || m.x > -200 && m.x < w + 200 || m.mode !== 'swing');
     for (const m of monkeys) m.base += (sizeOf(m.n) - m.base) * (1 - Math.exp(-dt * 1.5));
   }
   const reach = m => (m.grip === 'tail' ? TAILHOLD : m.grip === 'feet' ? -STAND : ARM) * m.size;
@@ -1333,15 +1344,15 @@ function monkeys() {
   function plan(m) {
     if (m.leaving) m.dir = m.x < w / 2 ? -1 : 1;
     else if (building() && !ring) return gather(m);
-    if (!m.leaving && (m.x > w + 55 || m.x < -55)) {                               // out of the picture: come back in on the other side, or turn round
+    if (!m.leaving && (m.x > w + 185 || m.x < -185)) {                               // out of the picture: come back in on the other side, or turn round
       const right = m.x > 0;
-      if (Math.random() < .65) { m.dir = right ? 1 : -1; carry(m, (right ? -1 : 1) * (w + 2 * 75)); } else m.dir = right ? -1 : 1;
+      if (Math.random() < .65) { m.dir = right ? 1 : -1; carry(m, (right ? -1 : 1) * (w + 2 * 200)); } else m.dir = right ? -1 : 1;
     } else if (!m.leaving && Math.random() < .05) m.dir *= -1;
     let best = null, score = -1e9;
     for (let i = 0; i < 9; i++) {
       const same = Math.random() < .3 - .2 * lively(), vine = same ? m.vine : any(vines), step = same ? some(150, 230) * m.size + 30 : some(110, 270 + 120 * lively());
       const x = m.x + m.dir * step, y = vineY(vine, x);
-      if (x < -135 || x > w + 135) continue;
+      if (x < -300 || x > w + 300) continue;
       let room = 260; for (const o of monkeys) if (o !== m) room = Math.min(room, Math.hypot(x - o.hx, (y - vineY(o.vine, o.hx)) * 1.2));
       const value = room - Math.max(0, m.y - y - 190) * 2 + (x > 0 && x < w && !m.leaving ? 45 : 0) + some(0, 60);
       if (value > score) { score = value; best = [vine, x]; }
@@ -1498,14 +1509,14 @@ function monkeys() {
     limb([[l.x - c, l.y - s, .8], [l.x, l.y, r * .42 * (.45 + .55 * Math.abs(Math.cos(l.t * 2.6)))], [l.x + c, l.y + s, .8]], l.colour);
   }
   function monkey(m) {
-    if (m.x < -170 || m.x > w + 170) return;
+    if (m.x < -430 || m.x > w + 430) return;
     const s = m.size, c = m.colour, co = Math.cos(m.turn), si = Math.sin(m.turn), at = (x, y) => [m.x + (x * co - y * si) * s, m.y + (x * si + y * co) * s], hip = m.hip;
     const bx = (hip.x - m.x) / (62 * s), by = (hip.y - m.y) / (62 * s), side = [by, -bx];                         // sideways, seen from the hips
     const g = ease(m.grab), T = m.tail;
     limb(T.map((p, i) => { const k = i / (T.length - 1), over = Math.max(0, k - .7) / .3, x = mix(p.x, mix(hip.x, m.gx ?? 0, Math.min(1, k * 1.2)) + Math.sin(k * 5) * 6 * s + over * 9 * s, g), y = mix(p.y, mix(hip.y, m.gy ?? 0, Math.min(1, k * 1.2)) + over * 10 * s, g); return [x, y, [9, 7, 6, 5.4, 5, 4.6, 4.2][i] * s]; }), c);
     for (const [k, d] of [['c', -9], ['d', 9]]) {
-      const f = m.foot[k], x = hip.x + side[0] * d * s * 1, y = hip.y + side[1] * d * s, n = joint(x, y, f.x, f.y, 50 * s, 50 * s, m.dir > 0 ? -1 : 1), l = Math.hypot(f.x - n[0], f.y - n[1]) || 1;
-      limb([[x, y, 13 * s], [n[0], n[1], 9 * s], [f.x, f.y, 6 * s], [f.x + ((f.x - n[0]) / l * 5 - (f.y - n[1]) / l * -13 * m.dir) * s, f.y + ((f.y - n[1]) / l * 5 - (f.x - n[0]) / l * 13 * m.dir) * s, 5.5 * s]], c);
+      const f = m.foot[k], x = hip.x + side[0] * d * s * 1, y = hip.y + side[1] * d * s, n = joint(x, y, f.x, f.y, 50 * s, 50 * s, -clamp(m.look, -1, 1)), l = Math.hypot(f.x - n[0], f.y - n[1]) || 1;
+      limb([[x, y, 13 * s], [n[0], n[1], 9 * s], [f.x, f.y, 6 * s], [f.x + ((f.x - n[0]) / l * 5 - (f.y - n[1]) / l * -13 * m.look) * s, f.y + ((f.y - n[1]) / l * 5 - (f.x - n[0]) / l * 13 * m.look) * s, 5.5 * s]], c);
     }
     limb([[m.x, m.y, 20 * s], [(m.x + hip.x) / 2, (m.y + hip.y) / 2, 19 * s], [hip.x, hip.y, 19 * s]], c);
     for (const [k, d] of [['a', -12], ['b', 12]]) { const p = m.hand[k], S = at(d, -6), n = joint(S[0], S[1], p.sx ?? p.x, p.sy ?? p.y, 56 * s, 58 * s, d > 0 ? 1 : -1); limb([[...S, 10 * s], [...n, 7.5 * s], [p.sx ?? p.x, p.sy ?? p.y, 7.2 * s]], c); }
@@ -1524,7 +1535,7 @@ function monkeys() {
     grow(W, H) { w = W; h = H; ring = null; crew(); },
     step(dt) { clock += dt; moveVines(dt); moveMonkeys(dt); moveLife(dt); },
     beat, drop,
-    parts() { compose(clock, [...vines.map(v => ({ z: v.z, draw: () => vineParts(v) })), ...monkeys.map(m => ({ z: m.z + .02, draw: () => monkey(m) })), ...birds.things(), ...leaves.map(l => ({ z: l.z, draw: () => leafParts(l) }))]); }
+    parts() { compose(clock, [...vines.map(v => ({ who: v, z: v.z, draw: () => vineParts(v) })), ...monkeys.map(m => ({ who: m, z: m.z, over: .02, draw: () => monkey(m) })), ...birds.things(), ...leaves.map(l => ({ who: l, z: l.z, draw: () => leafParts(l) }))]); }
   };
 }
 
@@ -1553,7 +1564,7 @@ function cats() {
     const right = long.filter(o => o !== c && !o.leaving && o.dir > 0).length, left = long.filter(o => o !== c && !o.leaving && o.dir < 0).length;
     c.dir = right === left ? any([-1, 1]) : right < left ? 1 : -1; c.z = some(.05, 1); c.s = c.base * depth(c.z); c.rest = c.reach * c.s; c.length = c.rest;
     const lane = roomiest(8, () => ({ x: 0, y: h * some(.3, .86) }), long.filter(o => o !== c).map(o => ({ x: 0, y: o.lane })));
-    c.lane = lane.y; c.wave = some(0, 6); c.climb = 0; c.loop = 0; c.part = 0; c.x = x ?? (c.dir > 0 ? -50 : w + 50); c.y = c.lane;
+    c.lane = lane.y; c.wave = some(0, 6); c.climb = 0; c.loop = 0; c.part = 0; c.x = x ?? (c.dir > 0 ? -150 : w + 150); c.y = c.lane;
     c.way = Array.from({ length: Math.ceil(c.rest * 1.7 / GAP) + 30 }, (_, i) => [c.x - c.dir * (Math.ceil(c.rest * 1.7 / GAP) + 29 - i) * GAP, c.y]);
   }
   function makeLong(n, x) { const c = { n, base: sizeOf(n), reach: [560, 470, 640, 520, 430, 600][n % 6], colour: [0, 4, 3, 6, 2, 7, 1].find(q => !long.some(c => c.colour === q)) ?? 0, stretch: 0, stretching: 0, arch: 0, walk: some(0, 9), dent: 0, denting: 0, dentAt: .5, blink: some(1, 4), nod: 0 }; enter(c, x); return c; }
@@ -1595,11 +1606,12 @@ function cats() {
         } else { const goal = c.lane + Math.sin((c.x + c.dir * 70) / 105 + c.wave) * h * .1; c.climb += (clamp((goal - c.y) / 85, -1, 1) - c.climb) * soft(dt, 2.8); }
         const go = v * dt; c.x += Math.cos(c.climb) * c.dir * go; c.y += Math.sin(c.climb) * go; c.walk += go; c.part += go;
         while (c.part >= GAP) { c.part -= GAP; const l = c.way[c.way.length - 1], d = Math.hypot(c.x - l[0], c.y - l[1]) || 1; c.way.push([l[0] + (c.x - l[0]) / d * GAP, l[1] + (c.y - l[1]) / d * GAP]); c.way.shift(); }
-        const end = path(c, c.length)[0]; if (c.dir > 0 ? end > w + 130 : end < -130) { c.gone = true; }
+        const end = path(c, c.length)[0]; if (c.dir > 0 ? end > w + 230 : end < -230) { c.gone = true; }
       }
       for (const k of kits) if (k.on?.gone) { k.on = null; k.mode = 'wait'; k.y = -60; k.x = some(0, w); }
       long = long.filter(c => !c.gone);
       for (const k of kits) {
+        k.look = (k.look ?? k.dir) + (k.dir - (k.look ?? k.dir)) * soft(dt, 12); if (k.on) k.z = (k.z ?? k.on.z) + (k.on.z - (k.z ?? k.on.z)) * soft(dt, 5);
         if (k.mode === 'gone') { k.vy += 780 * dt; k.x += k.vx * dt; k.y += k.vy * dt; k.turn += k.dir * 5 * dt; continue; }
         if (k.mode === 'wait') { if (Math.random() < dt * 2) leap(k); continue; }
         const s = k.goal = k.base * depth(k.on.z);
@@ -1612,7 +1624,7 @@ function cats() {
         } else {
           const u = clamp((clock - k.t0) / k.time), b = back(k.on, k.at, k.s), f = k.from; k.s = mix(f.s, s, u);
           k.x = mix(f.x, b.x, u); k.y = mix(f.y, b.y, u) - k.high * 4 * u * (1 - u); k.turn = mix(f.turn, near(f.turn, b.turn), u) + k.dir * TAU * k.flips * ease(u);
-          if (u === 1) { k.mode = 'ride'; k.dir = b.dir; k.turn = b.turn; k.on.dentAt = k.at; k.on.denting -= 230 * k.s; }
+          if (u === 1) { k.mode = 'ride'; k.dir = b.dir; k.turn = b.turn; if (Math.abs(k.on.dent) < 2) k.on.dentAt = k.at; k.on.denting -= 230 * k.s; }
         }
       }
     },
@@ -1620,7 +1632,7 @@ function cats() {
     drop() { low = 0; for (const c of long) { c.stretching += 5; if (c.loop <= 0) { c.round = clamp(Math.min(c.y - 25, h * .36) / 2, 42, 105); c.loop = TAU; } } for (const k of kits) if (k.mode === 'ride') leap(k, true); },
     parts() {
       const doze = asleep();
-      compose(clock, [...moths.things(), ...long.map(c => ({ z: c.z, draw() {
+      compose(clock, [...moths.things(), ...long.map(c => ({ who: c, z: c.z, draw() {
         const s = c.s, q = c.colour, P = (b, f, d) => [b.x + (b.tx * f + b.nx * d) * s, b.y + (b.ty * f + b.ny * d) * s], leg = 86 * (1 - .4 * low), thin = 1 / (1 + .25 * Math.max(0, c.stretch));
         const hip = spine(c, 1), chest = spine(c, 0), puff = 1 + .9 * low;
         const tail = [P(hip, 8, 0)]; let a = .35 + low * .9;       // the tail swings with the melody, and stands up before a drop
@@ -1639,8 +1651,8 @@ function cats() {
         oval(...H, r * 1.08, r * .92, q, rot);
         for (const d of [-.36, .4]) if (doze || c.blink < 0) shutEye(on, d + .12, -.08, .17); else eye(on(d + .12, -.08), r * .14);
         const open = clamp((mid.value - .3) * 1.3); if (open > .12) mouth(on(.16, .4), r * .17, r * (.05 + .22 * open), rot); else { stroke(on(-.12, .3), on(.02, .52), on(.15, .32)); stroke(on(.15, .32), on(.28, .52), on(.42, .3)); }
-      } })), ...kits.filter(k => k.mode !== 'wait').map(k => ({ z: (k.on?.z ?? .5) + .01, draw() {
-        const s = k.s, co = Math.cos(k.turn), si = Math.sin(k.turn), P = (x, y) => [k.x + (x * k.dir * co - y * si) * s, k.y + (x * k.dir * si + y * co) * s], L = (x, y, r) => [...P(x, y), r * s], q = k.colour, air = k.mode !== 'ride' || k.hop > 2;
+      } })), ...kits.filter(k => k.mode !== 'wait').map(k => ({ who: k, z: k.z ?? .5, over: .01, draw() {
+        const s = k.s, co = Math.cos(k.turn), si = Math.sin(k.turn), P = (x, y) => [k.x + (x * k.look * co - y * si) * s, k.y + (x * k.look * si + y * co) * s], L = (x, y, r) => [...P(x, y), r * s], q = k.colour, air = k.mode !== 'ride' || k.hop > 2;
         const sway = Math.sin(clock * 5 + k.n) * (6 + 14 * mid.value);
         limb([L(-24, -4, 7), L(-42, -20, 6), L(-40 + sway * .5, -44, 5.5), L(-50 + sway, -62, 4.5)], q);
         for (const [x, off] of [[-20, 0], [18, .5], [-16, .5], [22, 0]]) { const ph = (k.run / 34 + off) * TAU, f = air ? (x > 0 ? 24 : -24) : Math.sin(ph) * 12, y = air ? 14 : 25 - Math.max(0, Math.cos(ph)) * 9; limb([L(x, 4, 9), L(x + f * .5, 14, 6.5), L(x + f, y, 5.5)], q); }
@@ -1668,13 +1680,13 @@ function herons() {
     const b = { n, base: sizeOf(n), colour: [1, 2, 3, 6, 0, 7][n % 6], dir: any([-1, 1]), tilt: 0, open: 0, flap: some(0, 6), lead: 0, beak: .1, blink: some(1, 4), peck: 0, bob: 0, pose: 'stand', neck: [], feet: [], vx: 0, vy: 0 };
     b.face = b.dir;
     if (stay) { const p = spot(b); b.z = p.z; b.s = b.base * depth(b.z); b.x = p.x; b.goal = p; b.y = p.y - LEG * b.s; b.mode = 'stand'; b.until = clock + some(1, 7); }
-    else { b.dir = any([-1, 1]); b.face = b.dir; b.z = some(0, 1); b.s = b.base * depth(b.z); b.x = b.dir > 0 ? -130 : w + 130; b.y = h * some(.12, .4); b.vx = b.dir * 200; fly(b); }
+    else { b.dir = any([-1, 1]); b.face = b.dir; b.z = some(0, 1); b.s = b.base * depth(b.z); b.x = b.dir > 0 ? -270 : w + 270; b.y = h * some(.12, .4); b.vx = b.dir * 200; fly(b); }
     b.neck = NECK[b.mode === 'stand' ? 'stand' : 'fly'].map(p => dot(...at(b, ...p))); b.feet = [-8, 14].map(x => dot(b.x + x * b.s, b.mode === 'stand' ? ground(b.z) : b.y));
     return b;
   }
   function at(b, x, y) { const c = Math.cos(b.tilt), n = Math.sin(b.tilt); return [b.x + b.face * (x * c - y * n) * b.s, b.y + (x * n + y * c) * b.s]; }
   function fly(b, out) {
-    const p = out ? { z: b.z, x: b.x < w / 2 !== !!b.cross ? -150 : w + 150, y: h * some(.2, .5) } : spot(b);
+    const p = out ? { z: b.z, x: b.x < w / 2 !== !!b.cross ? -270 : w + 270, y: h * some(.2, .5) } : spot(b);
     b.goal = p; b.out = out; b.mode = 'fly'; b.t0 = clock; b.from = { x: b.x, y: b.y, z: b.z, vx: b.vx, vy: b.vy }; const to = out ? p.y : p.y - LEG * b.base * depth(p.z);
     b.toY = to; b.time = clamp(Math.hypot(p.x - b.x, to - b.y) / 165, 1.5, 3.6); b.lift = Math.max(20, Math.min(b.y, to) - h * some(.12, .38));
     b.dir = p.x > b.x ? 1 : -1;
@@ -1704,7 +1716,7 @@ function herons() {
         let wide = 0, beat = 7 + 5 * energy;
         if (b.mode === 'stand') {
           const foot = b.feet[b.lead], tall = LEG * (1 - .34 * low - (doze ? .1 : 0));
-          b.x += (foot.x - 3 * b.face * b.s + Math.sin(clock * 1.7 + b.n) * 5 * b.s - b.x) * soft(dt, 5); b.y += (ground(b.z) - (tall - b.bob * 12) * b.s - b.y) * soft(dt, 9); b.tilt += (low * .12 - b.tilt) * soft(dt, 6);
+          b.x += ((foot.gx ?? foot.x) - 3 * b.face * b.s + Math.sin(clock * 1.7 + b.n) * 5 * b.s - b.x) * soft(dt, 5); b.y += (ground(b.z) - (tall - b.bob * 12) * b.s - b.y) * soft(dt, 9); b.tilt += (low * .12 - b.tilt) * soft(dt, 6);
           b.pose = doze ? 'doze' : tense ? 'coil' : b.peck > clock ? 'peck' : 'stand'; wide = b.flick > clock ? .75 : 0; beat = 13;
           if (!doze && !tense && (clock > b.until || b.leaving)) { b.vx = b.dir * 40; b.vy = -60; fly(b, b.leaving || Math.random() < .22); splash(b.x, ground(b.z), b.z); }
         } else if (b.mode === 'fly') {
@@ -1712,8 +1724,8 @@ function herons() {
           b.x = flow(f.x, f.vx * T, b.goal.x, b.out ? V * T : V * T * .25, u); b.y = flow(f.y, f.vy * T * .5, b.toY, 40 * T * (b.out ? 0 : 1) * .5, u) - b.lift * Math.sin(Math.PI * u) ** 1.4; b.z = mix(f.z, b.goal.z, ease(u));
           wide = u > .93 && !b.out ? 1 - (u - .93) / .07 : 1; b.pose = u > .82 && !b.out ? 'stand' : 'fly'; if (u > .45 && u < .72) beat *= .35;
           if (u === 1) {
-            if (b.out) { if (b.leaving) { b.gone = true; continue; } const x = b.x > 0 ? -140 : w + 140, dx = x - b.x; for (const p of [b, ...b.neck, ...b.feet]) p.x += dx; b.vx = 0; fly(b); b.from.vx = (x < 0 ? 1 : -1) * 190; b.x = x; }
-            else { b.mode = 'stand'; b.until = clock + some(3.5, 9) * (1.3 - .7 * lively()); b.bob = -1; b.feet.forEach((p, i) => { p.gx = b.x + (i ? 13 : -9) * b.s; }); b.feet[b.lead].x = b.feet[b.lead].gx; splash(b.x, ground(b.z), b.z, 1.6); }
+            if (b.out) { if (b.leaving) { b.gone = true; continue; } const x = b.x > 0 ? -270 : w + 270, dx = x - b.x; for (const p of [b, ...b.neck, ...b.feet]) p.x += dx; b.vx = 0; fly(b); b.from.vx = (x < 0 ? 1 : -1) * 190; b.x = x; }
+            else { b.mode = 'stand'; b.until = clock + some(3.5, 9) * (1.3 - .7 * lively()); b.bob = -1; b.feet.forEach((p, i) => { p.gx = b.x + (i ? 13 : -9) * b.s; }); splash(b.x, ground(b.z), b.z, 1.6); }
           }
         } else {
           const u = clamp((clock - b.t0) / .9), g = eight(b), f = b.from;
@@ -1737,7 +1749,7 @@ function herons() {
       for (const r of rings) r.t += dt; rings = rings.filter(r => r.t < 1.5);
       for (const f of fish) { f.t += dt / f.time; if (f.t >= 1) splash(f.x + f.far, ground(f.z), f.z, .8); } fish = fish.filter(f => f.t < 1);
       for (const r of reeds) r.size += ((r.n < amount(2, 7, 18) ? 1 : 0) - r.size) * soft(dt, 2);
-      for (const v of waves) { v.x += dt * (6 + 14 * v.z); if (v.x > w + 170) v.x = -170; }
+      for (const v of waves) { v.x += dt * (6 + 14 * v.z); if (v.x > w + 230) v.x = -230; }
     },
     beat(force) {
       if (asleep()) return;
@@ -1757,25 +1769,25 @@ function herons() {
     parts() {
       const doze = asleep();
       compose(clock, [
-        ...waves.map(v => ({ z: v.z - .3, draw() { const y = ground(v.z) + 4, n = 6; limb(Array.from({ length: n + 1 }, (_, i) => { const k = i / n; return [v.x + (k - .5) * v.long * depth(v.z), y + Math.sin(k * 11 + clock * 2 + v.n) * (1.5 + 6 * bass.value), .5 + 1.8 * Math.sin(Math.PI * k) * depth(v.z)]; }), 9); } })),
-        ...rings.map(r => ({ z: r.z - .29, draw() { const y = ground(r.z) + 3, R = (8 + 46 * Math.sqrt(r.t / 1.5)) * r.big * depth(r.z), t = 2.2 * (1 - r.t / 1.5) + .5; for (const d of [-1, 1]) limb([[r.x - R, y, .5], [r.x - R * .5, y + d * R * .17, t], [r.x + R * .5, y + d * R * .17, t], [r.x + R, y, .5]], 9); } })),
-        ...reeds.filter(r => r.size > .02).map(r => ({ z: r.z - .02, draw() {
+        ...waves.map(v => ({ who: v, z: v.z, over: -.3, draw() { const y = ground(v.z) + 4, n = 6; limb(Array.from({ length: n + 1 }, (_, i) => { const k = i / n; return [v.x + (k - .5) * v.long * depth(v.z), y + Math.sin(k * 11 + clock * 2 + v.n) * (1.5 + 6 * bass.value), .5 + 1.8 * Math.sin(Math.PI * k) * depth(v.z)]; }), 9); } })),
+        ...rings.map(r => ({ who: r, z: r.z, over: -.29, draw() { const y = ground(r.z) + 3, R = (8 + 46 * Math.sqrt(r.t / 1.5)) * r.big * depth(r.z), t = 2.2 * (1 - r.t / 1.5) + .5; for (const d of [-1, 1]) limb([[r.x - R, y, .5], [r.x - R * .5, y + d * R * .17, t], [r.x + R * .5, y + d * R * .17, t], [r.x + R, y, .5]], 9); } })),
+        ...reeds.filter(r => r.size > .02).map(r => ({ who: r, z: r.z, over: -.02, draw() {
           const s = depth(r.z), y = ground(r.z) + 6, H = r.tall * s * r.size, lean = Math.sin(clock * .9 + r.n * 1.7) * 13 + Math.sin(clock * 3 + r.n) * 16 * mid.value, X = k => r.x + lean * k * k * s;
           limb([[X(0), y, 2.6 * s], [X(.5), y - H * .5, 2.2 * s], [X(1), y - H, 1.6 * s]], 8);
           limb([[r.x, y, 2 * s], [r.x + (r.n % 2 ? 14 : -14) * s, y - H * .3, 3.2 * s], [r.x + (r.n % 2 ? 34 : -34) * s + lean * .4, y - H * .55, .6]], 8);
           if (r.n % 3 !== 1) limb([[X(.82), y - H * .82, 5 * s], [X(.97), y - H * .97, 5 * s]], 7);
         } })),
-        ...fish.map(f => ({ z: f.z, draw() {
+        ...fish.map(f => ({ who: f, z: f.z, draw() {
           const s = depth(f.z), d = Math.sign(f.far), x = f.x + f.far * f.t, y = ground(f.z) - f.high * s * 4 * f.t * (1 - f.t), a = Math.atan2(-f.high * s * 4 * (1 - 2 * f.t), f.far), L = (u, v, r) => [x + (u * Math.cos(a) - v * Math.sin(a)) * s, y + (u * Math.sin(a) + v * Math.cos(a)) * s, r * s], wag = Math.sin(clock * 18) * 4;
           limb([L(-15, wag * .4, 2), L(-5, 0, 6), L(7, 0, 6.5), L(16, 0, 2)], f.colour); poly([L(-13, 0), L(-25, -8 + wag), L(-21, wag), L(-25, 8 + wag)].map(p => p.slice(0, 2)), f.colour); eye(L(9, -d * 2), 1.5 * s);
         } })),
-        ...birds.map(b => ({ z: b.z, draw() {
-          if (b.x < -200 || b.x > w + 200) return;
+        ...birds.map(b => ({ who: b, z: b.z, draw() {
+          if (b.x < -330 || b.x > w + 330) return;
           const s = b.s, q = b.colour, L = (x, y, r) => [...at(b, x, y), r * s], N = b.neck, H = N[3], wing = lag => {
             const f1 = Math.sin(b.flap - lag) * .9 + .12, f2 = Math.sin(b.flap - lag - .9), o = b.open, W = (x, y) => at(b, x, -8 - y * o); return [W(24, 0), W(20, 28 * f1), W(12, 54 * f1), W(-2, 54 * f1 + 40 * f2), W(-22, 54 * f1 + 80 * f2), W(-24, 48 * f1 + 48 * f2), W(-34, 46 * f1 + 38 * f2), W(-34, 34 * f1 + 16 * f2), W(-44, 26 * f1 + 6 * f2), W(-46, 8 * f1), W(-38, -8)]; };
           if (b.open > .06) poly(wing(.35), q);
           b.feet.forEach((p, i) => {
-            const o = at(b, i ? 9 : -5, 16), n = joint(...o, p.x, p.y, 62 * s, 80 * s, Math.sign(b.face) || 1), air = b.mode !== 'stand' ? 0 : 1, up = i === b.lead || !air ? 0 : 1;
+            const o = at(b, i ? 9 : -5, 16), n = joint(...o, p.x, p.y, 62 * s, 80 * s, clamp(b.face, -1, 1)), air = b.mode !== 'stand' ? 0 : 1, up = i === b.lead || !air ? 0 : 1;
             limb([[...o, 6.5 * s], [...n, 4 * s], [p.x, p.y, 3.2 * s], [p.x + b.face * (air ? 18 : -14) * s * (up ? .6 : 1), p.y + (up ? 9 : air ? 2 : 1) * s, 2.4 * s]], q);
           });
           limb([L(-72, 16, 3), L(-42, 5, 14), L(0, 0, 27), L(28, -6, 17)], q);
@@ -1809,7 +1821,7 @@ function heads() {
   const spot = d => roomiest(9, () => { const z = some(0, 1); return { z, x: some(.06, .94) * w, y: ground(z) }; }, folk.filter(o => o !== d).map(o => o.leap ? { x: o.leap.x, y: ground(o.leap.z) } : { x: o.x, y: ground(o.z) }));
   function make(n, out) {
     const d = { n, base: sizeOf(n), colour: [4, 1, 0, 3, 6, 7][n % 6], dir: any([-1, 1]), pose: any(POSES), jump: 0, squash: 0, lean: 0, turn: 0 };
-    const p = spot(d); d.z = p.z; d.x = out ? any([-90, w + 90]) : p.x; d.s = d.base * depth(d.z); d.goal = d.x; d.face = d.dir; d.hip = dot(d.x, ground(d.z) - 100 * d.s); d.neck = dot(d.x, d.hip.y - 72 * d.s);
+    const p = spot(d); d.z = p.z; d.x = out ? any([-190, w + 190]) : p.x; d.s = d.base * depth(d.z); d.goal = d.x; d.face = d.dir; d.hip = dot(d.x, ground(d.z) - 100 * d.s); d.neck = dot(d.x, d.hip.y - 72 * d.s);
     d.hands = [dot(d.x - 40, d.neck.y), dot(d.x + 40, d.neck.y)]; d.feet = [dot(d.x - 20 * d.s, ground(d.z)), dot(d.x + 20 * d.s, ground(d.z))];
     tops.push(d.top = { kind: n % 6, owner: d, x: d.x, y: d.neck.y, rot: 0, s: d.s, t0: 0, wob: 0, wobbling: 0 });
     return d;
@@ -1820,7 +1832,7 @@ function heads() {
     d.dir = goal.x > d.x ? 1 : -1; d.pose = d.leap.spins ? AIR[1] : any([AIR[0], AIR[0], AIR[2]]);
   }
   const seat = d => { const x = d.neck.x - d.hip.x, y = d.neck.y - d.hip.y, l = Math.hypot(x, y) || 1; return { x: d.neck.x + x / l * 9 * d.s, y: d.neck.y + y / l * 9 * d.s, rot: Math.atan2(x, -y) }; };
-  function toss(t, to, time, high, ring) { t.from = { x: t.x, y: t.y, rot: t.rot, s: t.s }; t.owner = to; to.top = t; t.air = { t0: clock, time, high, ring, spin: any([-1, 1]) * (ring ? 2 : 1) }; }
+  function toss(t, to, time, high, ring) { t.from = { x: t.x, y: t.y, rot: t.rot, s: t.s, z: t.owner.z }; t.owner = to; to.top = t; t.air = { t0: clock, time, high, ring, spin: any([-1, 1]) * (ring ? 2 : 1) }; }
   const settled = d => !d.leap && !d.top.air && d.x > 0 && d.x < w && !d.leaving;
   function staff() {
     const stay = folk.filter(d => !d.leaving);
@@ -1838,8 +1850,8 @@ function heads() {
         let pose = d.pose, spin = 0; const ox = d.hip.x, L = d.leap;
         if (L) {
           const u = clamp((clock - L.t0) / L.time); d.x = mix(L.from, L.x, mix(u, ease(u), .35)); d.z = mix(L.z0, L.z, u); d.jump = L.high * 4 * u * (1 - u); spin = L.spins * TAU * ease(u);
-          if (u === 1) { d.leap = null; d.goal = d.x; d.jump = 0; d.squash = 1; d.pose = any(POSES); if (d.x < -40 || d.x > w + 40) { if (d.leaving) { d.gone = true; continue; } const dx = (d.x > 0 ? -1 : 1) * (w + 170); for (const p of [d.hip, d.neck, ...d.hands, ...d.feet, d.top]) p.x += dx; d.x += dx; jump(d, spot(d)); } }
-        } else { d.x += (d.goal - d.x) * soft(dt, 4.5); if (d.top.air) pose = REACH; if (doze) pose = REST; else if (tense) pose = TENSE; if (d.leaving && !d.top.air) jump(d, { x: d.x < w / 2 ? -100 : w + 100, z: d.z }); }
+          if (u === 1) { d.leap = null; d.goal = d.x; d.jump = 0; d.squash = 1; d.pose = any(POSES); if (d.x < -100 || d.x > w + 100) { if (d.leaving) { d.gone = true; continue; } const dx = (d.x > 0 ? -1 : 1) * (w + 380); for (const p of [d.hip, d.neck, ...d.hands, ...d.feet, d.top]) p.x += dx; d.x += dx; jump(d, spot(d)); } }
+        } else { d.x += (d.goal - d.x) * soft(dt, 4.5); if (d.top.air) pose = REACH; if (doze) pose = REST; else if (tense) pose = TENSE; if (d.leaving && !d.top.air) jump(d, { x: d.x < w / 2 ? -190 : w + 190, z: d.z }); }
         d.s = d.base * depth(d.z); const s = d.s, g = ground(d.z) - d.jump * depth(d.z), air = !!d.leap;
         d.squash *= Math.exp(-dt * 7); d.look = (d.look ?? d.dir) + (d.dir - (d.look ?? d.dir)) * soft(dt, 9); d.face = d.look * Math.cos(spin);
         const groove = doze ? 0 : Math.sin(clock * 5.6 + d.n) * 2.5 + pulse * 9, bend = (pose.low || 0) * 100 + d.squash * 30 + groove, lean = (pose.lean || 0) * d.face + Math.sin(clock * 2 + d.n) * .05 + (doze ? 0 : Math.sin(clock * 3.1 + d.n) * .09 * mid.value);
@@ -1862,11 +1874,11 @@ function heads() {
           if (a.ring !== undefined) {                              // on a drop they circle above the dancers first
             const c = a.ring * TAU + clock * 2.4, R = [w / 2 + Math.cos(c) * w * .34, h * .27 + Math.sin(c) * h * .15], k = ease(u / .3), q = ease((u - .68) / .32); x = mix(mix(f.x, R[0], k), o.x, q); y = mix(mix(f.y, R[1], k), o.y, q);
           } else { x = mix(f.x, o.x, u); y = mix(f.y, o.y, u) - a.high * 4 * u * (1 - u); }
-          t.x = x; t.y = y; t.rot = mix(f.rot, o.rot, u) + a.spin * TAU * ease(u); t.s = mix(f.s, t.owner.s, u);
+          t.x = x; t.y = y; t.rot = mix(f.rot, o.rot, u) + a.spin * TAU * ease(u); t.s = mix(f.s, t.owner.s, u); t.z = mix(f.z, t.owner.z, u);
           if (u === 1) { t.air = null; t.wobbling = 7; t.rot = o.rot; t.owner.squash = .7; }
         } else {
           t.wobbling += (-t.wob * 120 - t.wobbling * 7 + clamp(-t.owner.hip.vx, -400, 400) * .06) * dt; t.wob += t.wobbling * dt;
-          t.x = o.x; t.y = o.y - low * 13 * t.owner.s * (.6 + .4 * Math.sin(clock * 38 + t.kind)); t.rot = o.rot + t.wob * .5 + (doze ? .35 * t.owner.dir : 0); t.s = t.owner.s;
+          t.x = o.x; t.y = o.y - low * 13 * t.owner.s * (.6 + .4 * Math.sin(clock * 38 + t.kind)); t.rot = o.rot + t.wob * .5 + (doze ? .35 * t.owner.dir : 0); t.s = t.owner.s; t.z = t.owner.z;
         }
       }
       for (const b of bits) { b.t += dt; b.y += (26 + 18 * Math.cos(b.t * 3)) * b.fall * depth(b.z) * dt; b.x += Math.sin(b.t * 1.7) * 30 * dt; } bits = bits.filter(b => b.y < h + 20);
@@ -1877,7 +1889,7 @@ function heads() {
       const together = Math.random() < .6, dir = Math.random() < .3 ? any([-1, 1]) : 0;
       folk.forEach((d, i) => {
         if (d.leap) return; d.top.wobbling += some(-3, 3) * force;
-        if (settled(d) && Math.random() < .1 + .26 * lively()) { const out = Math.random() < .14; return jump(d, out ? { x: d.x < w / 2 ? -85 : w + 85, z: d.z } : spot(d)); }
+        if (settled(d) && Math.random() < .1 + .26 * lively()) { const out = Math.random() < .14; return jump(d, out ? { x: d.x < w / 2 ? -190 : w + 190, z: d.z } : spot(d)); }
         d.next = { at: clock + i * .045, pose: together ? POSES[now] : any(POSES), dir: dir || (Math.random() < .2 ? -d.dir : 0) };
         d.goal = clamp(d.x + d.dir * some(8, 46), 25, w - 25);
       });
@@ -1894,14 +1906,14 @@ function heads() {
     parts() {
       const doze = asleep();
       compose(clock, [
-        ...bits.map(b => ({ z: b.z - .6, draw() { const r = 6 * depth(b.z), a = b.t * 1.8, k = Math.cos(b.t * 2.6); poly([[-1, -.7], [1, -.5], [.8, .7], [-.9, .6]].map(([x, y]) => [b.x + (x * Math.cos(a) - y * k * Math.sin(a)) * r, b.y + (x * Math.sin(a) + y * k * Math.cos(a)) * r]), b.colour); } })),
-        ...folk.map(d => ({ z: d.z, draw() {
-          const s = d.s, q = d.colour, H = d.hip, N = d.neck, f = Math.sign(d.face) || 1, wide = .45 + .55 * Math.abs(d.face), dx = (H.x - N.x) / (72 * s), dy = (H.y - N.y) / (72 * s), side = k => [N.x + (dy * k * wide + dx * 8) * s, N.y + (-dx * k * wide + dy * 8) * s];
-          d.feet.forEach((p, i) => { const k = (i ? 8 : -8) * wide * f, o = [H.x + dy * k * s, H.y - dx * k * s], n = joint(...o, p.x, p.y, 52 * s, 52 * s, -f), far = Math.hypot(p.x - o[0], p.y - o[1]), m = Math.min(1, 106 * s / (far || 1)), P = [o[0] + (p.x - o[0]) * m, o[1] + (p.y - o[1]) * m]; limb([[...o, 13.5 * s], [...n, 10 * s], [...P, 6.5 * s], [P[0] + d.face * 17 * s, P[1] + 2 * s, 5 * s]], q); });
-          d.hands.forEach((p, i) => { const o = side((i ? 14 : -14) * f), n = joint(...o, p.x, p.y, 45 * s, 47 * s, i ? f : -f), far = Math.hypot(p.x - o[0], p.y - o[1]), m = Math.min(1, 94 * s / (far || 1)), P = [o[0] + (p.x - o[0]) * m, o[1] + (p.y - o[1]) * m]; limb([[...o, 9.5 * s], [...n, 7.8 * s], [...P, 5.8 * s], [P[0] + (P[0] - n[0]) * .2, P[1] + (P[1] - n[1]) * .2, 7 * s]], q); });
+        ...bits.map(b => ({ who: b, z: b.z - .6, draw() { const r = 6 * depth(b.z), a = b.t * 1.8, k = Math.cos(b.t * 2.6); poly([[-1, -.7], [1, -.5], [.8, .7], [-.9, .6]].map(([x, y]) => [b.x + (x * Math.cos(a) - y * k * Math.sin(a)) * r, b.y + (x * Math.sin(a) + y * k * Math.cos(a)) * r]), b.colour); } })),
+        ...folk.map(d => ({ who: d, z: d.z, draw() {
+          const s = d.s, q = d.colour, H = d.hip, N = d.neck, f = clamp(d.face, -1, 1), dx = (H.x - N.x) / (72 * s), dy = (H.y - N.y) / (72 * s), side = k => [N.x + (dy * k * f + dx * 8) * s, N.y + (-dx * k * f + dy * 8) * s];
+          d.feet.forEach((p, i) => { const k = (i ? 8 : -8) * f, o = [H.x + dy * k * s, H.y - dx * k * s], n = joint(...o, p.x, p.y, 52 * s, 52 * s, -f), far = Math.hypot(p.x - o[0], p.y - o[1]), m = Math.min(1, 106 * s / (far || 1)), P = [o[0] + (p.x - o[0]) * m, o[1] + (p.y - o[1]) * m]; limb([[...o, 13.5 * s], [...n, 10 * s], [...P, 6.5 * s], [P[0] + d.face * 17 * s, P[1] + 2 * s, 5 * s]], q); });
+          d.hands.forEach((p, i) => { const o = side(i ? 14 : -14), n = joint(...o, p.x, p.y, 45 * s, 47 * s, i ? f : -f), far = Math.hypot(p.x - o[0], p.y - o[1]), m = Math.min(1, 94 * s / (far || 1)), P = [o[0] + (p.x - o[0]) * m, o[1] + (p.y - o[1]) * m]; limb([[...o, 9.5 * s], [...n, 7.8 * s], [...P, 5.8 * s], [P[0] + (P[0] - n[0]) * .2, P[1] + (P[1] - n[1]) * .2, 7 * s]], q); });
           limb([[...side(-13), 9.5 * s], [...side(13), 9.5 * s]], q); limb([[N.x + dx * 4 * s, N.y + dy * 4 * s, 15 * s], [(N.x + H.x) / 2, (N.y + H.y) / 2, 13.5 * s], [H.x, H.y, 16.5 * s]], q);
         } })),
-        ...tops.map(t => ({ z: t.air ? 1.2 : t.owner.z + .001, draw() {
+        ...tops.map(t => ({ who: t, z: t.z ?? t.owner.z, over: t.air ? 1.2 : .001, draw() {
           const s = t.s * 1.12, co = Math.cos(t.rot), si = Math.sin(t.rot), P = (x, y) => [t.x + (x * co - y * si) * s, t.y + (x * si + y * co) * s], L = (x, y, r) => [...P(x, y), r * s], open = clamp((mid.value - .25) * 1.3), sway = Math.sin(clock * 2.6 + t.kind) * (.06 + .22 * mid.value);
           const face = (x, y, r) => { for (const d of [-1, 1]) if (doze) shutEye(P, x + d * r * .42, y - r * .12, r * .18); else eye(P(x + d * r * .42, y - r * .12), r * .13 * s); if (open > .12) mouth(P(x, y + r * .36), r * .2 * s, r * (.06 + .2 * open) * s, t.rot); else stroke(P(x - r * .28, y + r * .28), P(x, y + r * .52), P(x + r * .28, y + r * .28)); };
           [() => {                                                 // lamp: shines on the beat
@@ -1934,37 +1946,37 @@ const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
 const hash = (x, y) => { let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(wobble, 974634777); n = Math.imul(n ^ n >>> 13, 1274126177); return ((n ^ n >>> 16) >>> 0) / 4294967296 - .5; };
 function noise(x, y) { const i = Math.floor(x), k = Math.floor(y), u = ease(x - i), v = ease(y - k); return mix(mix(hash(i, k), hash(i + 1, k), u), mix(hash(i, k + 1), hash(i + 1, k + 1), u), v); }
 let rough = 0;                                                    // how far edges wander, like shaky scissors
-const cut = (x, y) => rough ? [x + (noise(x / 11, y / 11) + noise(x / 4, y / 4) * .45) * rough, y + (noise(x / 11 + 90, y / 11) + noise(x / 4 + 90, y / 4) * .45) * rough] : [x, y];
+let ox = 0, oy = 0;
+const cut = (X, Y) => { const x = X - ox, y = Y - oy; return rough ? [X + (noise(x / 11, y / 11) + noise(x / 4, y / 4) * .45) * rough, Y + (noise(x / 11 + 90, y / 11) + noise(x / 4 + 90, y / 4) * .45) * rough] : [X, Y]; };
 
 const curve = (a, b, c, d, t) => .5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
 function line(o) {                                                // a smooth line of [x, y, width] through the joints of a limb
   if (o.line) return o.line;
   const P = [o.pts[0], ...o.pts, o.pts.at(-1)], r = [];
-  for (let i = 1; i < P.length - 2; i++) { const n = Math.max(4, Math.round(Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]) / 4)); for (let k = 0; k < n; k++) r.push([0, 1, 2].map(q => curve(P[i - 1][q], P[i][q], P[i + 1][q], P[i + 2][q], k / n))); }
+  for (let i = 1; i < P.length - 2; i++) { const n = clamp(Math.round(Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]) / 6), 3, 40); for (let k = 0; k < n; k++) r.push([0, 1, 2].map(q => curve(P[i - 1][q], P[i][q], P[i + 1][q], P[i + 2][q], k / n))); }
   r.push(o.pts.at(-1)); return o.line = r;
 }
-function shape(g, o, grow = 0) {                                  // adds the outline of one part to the current path
+function shape(g, o, grow = 0) {
+  const at = o.pts[0]; ox = at[0] - (o.id || 0) * 37 % 1000; oy = at[1];                                  // adds the outline of one part to the current path
   if (o.k === 'poly') {
     let cx = 0, cy = 0; if (grow) { for (const p of o.pts) { cx += p[0]; cy += p[1]; } cx /= o.pts.length; cy /= o.pts.length; }
     o.pts.forEach(([x, y], i) => { if (grow) { const d = Math.hypot(x - cx, y - cy) || 1; x += (x - cx) / d * grow; y += (y - cy) / d * grow; } const p = cut(x, y); i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); });
     g.closePath(); return;
   }
-  const l = line(o); let before = null;
-  l.forEach(([x, y, r], i) => {
-    r = Math.max(.6, r + grow);
-    const a = l[Math.max(0, i - 1)], b = l[Math.min(l.length - 1, i + 1)], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / d * r, ny = (b[0] - a[0]) / d * r;
-    const L = cut(x + nx, y + ny), Q = cut(x - nx, y - ny);
-    if (before) { g.moveTo(before[1][0], before[1][1]); g.lineTo(Q[0], Q[1]); g.lineTo(L[0], L[1]); g.lineTo(before[0][0], before[0][1]); g.closePath(); }
-    if (!i || i === l.length - 1 || r > 8 && i % 2 === 0) { const c = cut(x, y); g.moveTo(c[0] + r * .96, c[1]); g.arc(c[0], c[1], r * .96, 0, 6.2832); }
-    before = [L, Q];
-  });
+  const l = line(o), n = l.length, left = [], right = [];          // one outline: down the left side, and back up the right side
+  for (let i = 0; i < n; i++) {
+    const [x, y, q] = l[i], r = Math.max(.6, q + grow), a = l[Math.max(0, i - 1)], b = l[Math.min(n - 1, i + 1)], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / d * r, ny = (b[0] - a[0]) / d * r;
+    left.push(cut(x + nx, y + ny)); right.push(cut(x - nx, y - ny));
+  }
+  g.moveTo(left[0][0], left[0][1]); for (let i = 1; i < n; i++) g.lineTo(left[i][0], left[i][1]); for (let i = n; i--;) g.lineTo(right[i][0], right[i][1]); g.closePath();
+  for (const [x, y, q] of o.pts) { const c = cut(x, y), r = Math.max(.6, q + grow) * .97; g.moveTo(c[0] + r, c[1]); g.arc(c[0], c[1], r, 0, 6.2832, true); }      // round joints
 }
 const fill = (g, list, col, grow) => { g.fillStyle = col; for (const o of list) { g.beginPath(); shape(g, o, grow); g.fill(); } };
 function groups() {                                               // neighbouring parts with one colour melt together
   const r = []; let last;
   for (const o of ops) {
     if (o.k !== 'limb' && o.k !== 'poly') { last.d.push(o); continue; }
-    if (!last || last.col !== o.col || last.d.length || o.split) r.push(last = { col: o.col, s: [], d: [] });
+    if (!last || last.col !== o.col || last.d.length || o.split) r.push(last = { id: o.id || 0, col: o.col, s: [], d: [] });
     last.s.push(o);
   }
   return r;
@@ -1981,11 +1993,11 @@ const dust = (() => { const c = document.createElement('canvas'); c.width = c.he
 
 const STYLES = {
   paper: { name: 'Paper', rough: 3.6, colours: ['#4b8dff', '#ff5a4d', '#ffd23f', '#59d6b2', '#7a5cff', '#fff0d6', '#ff8fc4', '#ff9a3d', '#2b7a66', '#33518f'],
-    draw(g) { for (const r of groups()) { fill(g, r.s, inks[r.col]); details(g, r.d, BLACK); } } },
+    draw(g) { for (const r of groups()) { seed = 1 + (wobble * 7919 + r.id * 104729) % 2147483000; fill(g, r.s, inks[r.col]); details(g, r.d, BLACK); } } },
 
   chalk: { name: 'Chalk', rough: 1.8, colours: ['#9cc4ff', '#ff9d8f', '#ffe28a', '#a4ecd4', '#c3b2ff', '#fff6e6', '#ffc0dd', '#ffc592', '#5c9484', '#5f76a8'],
     draw(g) {
-      for (const r of groups()) {                                 // first the rim, then a black, hatched inside on top of it
+      for (const r of groups()) { seed = 1 + (wobble * 7919 + r.id * 104729) % 2147483000;                                 // first the rim, then a black, hatched inside on top of it
         const col = inks[r.col]; fill(g, r.s, col, 1.2); fill(g, r.s, hatch(g, col), -1.6); details(g, r.d, col, 2);
       }
       g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.translate(-rnd() * 200, -rnd() * 200); g.fillStyle = g.createPattern(dust, 'repeat'); g.fillRect(0, 0, g.canvas.width + 256, g.canvas.height + 256); g.restore();
@@ -1993,7 +2005,7 @@ const STYLES = {
 
   woodcut: { name: 'Woodcut', rough: 2, colours: ['#f3e6cd', '#e8432e', '#f3e6cd', '#e8432e', '#f3e6cd', '#f3e6cd', '#e8432e', '#e8432e', '#9c2f22', '#8d8573'],
     draw(g) {
-      for (const r of groups()) {
+      for (const r of groups()) { seed = 1 + (wobble * 7919 + r.id * 104729) % 2147483000;
         fill(g, r.s, BLACK, 2.4); fill(g, r.s, inks[r.col]);
         g.fillStyle = BLACK; g.beginPath();
         for (const o of r.s) if (o.k === 'limb') {                 // the gouge: thin wedges cut into the shaded side
@@ -2013,7 +2025,7 @@ const STYLES = {
   scribble: { name: 'Scribble', rough: 0, colours: ['#5aa2ff', '#ff6f5e', '#ffdb4d', '#5fe0b0', '#a48bff', '#ffeccb', '#ff94c8', '#ffa14d', '#328a6d', '#3f62a8'],
     draw(g) {
       const wild = .22 + bass.value * .5 + pulse * .25;            // louder music, messier lines
-      for (const r of groups()) {
+      for (const r of groups()) { seed = 1 + (wobble * 7919 + r.id * 104729) % 2147483000;
         fill(g, r.s, BLACK, -1); g.strokeStyle = inks[r.col]; g.lineWidth = 1.35; g.beginPath();
         for (const o of r.s) for (let pass = 0; pass < 2; pass++) {
           if (o.k === 'limb') {
@@ -2039,7 +2051,7 @@ const STYLES = {
 
   puppets: { name: 'Puppets', rough: 0, colours: [['#2f6bff', '#7fb0ff'], ['#f0412f', '#ff8d6b'], ['#ffc21f', '#ffe08a'], ['#12a67c', '#7fdcb8'], ['#6f4bd8', '#b49cff'], ['#fbeeda', '#fbeeda'], ['#f0609f', '#ffa6cc'], ['#f07f1a', '#ffbd7a'], ['#0c6b51', '#2c8d71'], ['#2a4684', '#3f62a8']],
     draw(g) {
-      for (const r of groups()) {
+      for (const r of groups()) { seed = 1 + (wobble * 7919 + r.id * 104729) % 2147483000;
         const [a, b] = inks[r.col], pins = [];
         for (const o of r.s) {
           if (o.k === 'poly') { fill(g, [o], a); continue; }
@@ -2080,32 +2092,30 @@ function inksOf(id) {
 /* ───────────── ON STAGE ─────────────
    Every art scene keeps its own cast, so the monkeys are still there when their scene comes round again. */
 const FIGURES = { monkeys, cats, herons, heads }, cast = {};
-let slow = 0;                                                      // drawing takes too long on this device? then make fewer drawings
+let thrifty = false, slow = 0;                                                      // drawing takes too long on this device? then make fewer drawings
 function figure(id) { return cast[id] ??= { move: FIGURES[id](), canvas: document.createElement('canvas'), w: 0, h: 0, owed: 0, due: 1, count: 0, tex: null }; }
 function fit(c, W, H) {
   if (c.canvas.width !== W || c.canvas.height !== H || !c.g) { c.canvas.width = W; c.canvas.height = H; c.g = c.canvas.getContext('2d', { alpha: false }); c.due = 1; }
-  c.zoom = Math.min(H / 400, W / 440); const w = W / c.zoom, h = H / c.zoom;
-  if (Math.abs(w - c.w) > 4 || Math.abs(h - c.h) > 4) { c.w = w; c.h = h; c.move.grow(w, h); }
+  if (c.w && Math.abs(W / H / (c.w / c.h) - 1) < .2) { c.zoom = Math.max(W / c.w, H / c.h); return; }
+  c.zoom = Math.min(H / 400, W / 440); c.w = W / c.zoom; c.h = H / c.zoom; c.move.grow(c.w, c.h);
 }
 function draw(c, id = S.art) {
   const style = STYLES[id], g = c.g; c.count++;
-  wobble = Math.floor(c.count / 3); seed = 1 + wobble * 7919 % 2147483000; rough = style.rough; inks = inksOf(id);
+  wobble = Math.floor((c.age ?? 0) * 8); seed = 1 + wobble * 7919 % 2147483000; rough = style.rough; inks = inksOf(id);
   c.move.parts(); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = BLACK; g.fillRect(0, 0, c.canvas.width, c.canvas.height);
-  g.setTransform(c.zoom, 0, 0, c.zoom, 0, 0); g.lineCap = g.lineJoin = 'round'; g.save(); style.draw(g); g.restore();
+  g.setTransform(c.zoom, 0, 0, c.zoom, (c.canvas.width - c.w * c.zoom) / 2, (c.canvas.height - c.h * c.zoom) / 2); g.lineCap = g.lineJoin = 'round'; g.save(); style.draw(g); g.restore();
 }
 function send(c) {
   c.tex ??= texture(2, 2, gl.RGBA, null); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, c.tex);
   const { width, height } = c.canvas;
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
   if (c.sent === width + 'x' + height) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, c.canvas);      // same size: reuse the memory
   else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c.canvas); c.sent = width + 'x' + height; }
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
 }
 /* Called once per frame, before the scenes are painted. */
 function hear(dt, speed, stage) {
   real += dt; rate = clamp(speed, .05, 4); bass.value = bands.bass.value; mid.value = bands.mid.value;
   energy += ((analyser ? clamp(bass.value * .6 + mid.value * .5) : .35) - energy) * soft(dt, .9);
-  silence = analyser && Math.max(bands.bass.raw, bands.mid.raw) < .12 ? silence + dt : 0;
+  silence = analyser && Math.max(bands.bass.loud, bands.mid.loud) < SILENCE * .12 ? silence + dt : 0;
   for (let i = 0; i < 64; i++) wave[i] += (waveSmooth[i * 4] - wave[i]) * soft(dt, 12);
   if (beatNow) {
     let gap = real - lastBeat; while (gap > .8) gap /= 2;          // half speed counts as the same tempo
@@ -2119,7 +2129,8 @@ function hear(dt, speed, stage) {
     try {
       fit(c, d.w, d.h); if (go) c.move.drop(); else if (hit) c.move.beat(beatNow ? bands.bass.raw : .5);
       for (c.owed += dt * rate; c.owed >= STEP; c.owed -= STEP) c.move.step(STEP);
-      c.due += dt * (slow > 20 ? 14 : DRAWINGS); if (c.due >= 1) { c.due %= 1; draw(c); send(c); slow += (performance.now() - t0 - slow) * .05; }
+      if (slow > 14 || frameTime > .03) thrifty = true; else if (slow < 8 && frameTime < .019) thrifty = false;       // busy laptop? then 20 drawings a second
+      c.age = (c.age ?? 0) + dt; c.due += dt * (thrifty ? 20 : DRAWINGS); if (c.due >= .97) { c.due = Math.max(0, c.due - 1) % 1; draw(c); send(c); slow += (performance.now() - t0 - slow) * .08; }
     } catch (e) { console.error(e); c.owed = 0; c.move.grow(c.w, c.h); }        // a figure tripped: start it again, the show goes on
   }
   return go;
@@ -2208,22 +2219,37 @@ const dialNow = k => S.chaos ? wildDial[k] : S[k + 'On'] ? S[k] : .5;
 /* Each frame asks for the next one. With a beamer window open, that window sets the pace,
    so the show stays smooth even if you put another program over the laptop window. */
 const mixArt = (a, b, t) => (a.art ? 1 - t : 0) + (b.art ? t : 0);
-let ticket = 0, lastFrame = 0;
+let ticket = 0, lastFrame = 0, asked = 0, trouble = 0, lostSince = 0;
 function nextFrame() {
-  const mine = ++ticket, pace = stage && stage.document.visibilityState === 'visible' ? stage : window;
+  asked = performance.now(); const mine = ++ticket, pace = stage && stage.document.visibilityState === 'visible' ? stage : window;
   pace.requestAnimationFrame(() => { if (mine === ticket) frame(performance.now()); });
 }
-setInterval(() => { if (performance.now() - lastFrame > 400) nextFrame(); }, 250);   // the window that set the pace was closed or hidden
+setInterval(() => { const now = performance.now(); if (now - lastFrame > 400 && now - asked > 1500) nextFrame(); }, 250);   // the window that set the pace was closed or hidden
 
 function frame(ms) {
   lastFrame = ms;
   nextFrame();
+  if (ms - then < 12 && ms > then) return;       // on 120 or 144 Hz screens half the frames is plenty, and the laptop stays cool
+  try { paintFrame(ms); trouble = 0; }
+  catch (e) {                                    // whatever goes wrong: carry on, and after a second start the picture afresh
+    console.error(e);
+    if (++trouble === 60) { try { S.scene = 'halo'; waiting = null; setup(); mark(); } catch (e) { console.error(e); } }
+    if (trouble > 200) trouble = 0;
+  }
+}
+function paintFrame(ms) {
   const real = (ms - then) / 1000, dt = clamp(real, .001, .05);
   then = ms;
   followClock();
   listen(dt, ms / 1000);
   for (const [id, k] of [['mBass', 'bass'], ['mMid', 'mid'], ['mTreble', 'treble']]) $(id).style.transform = `scaleY(${bands[k].value.toFixed(3)})`;
-  if (!gl || gl.isContextLost()) return;
+  if (!gl) return;
+  if (gl.isContextLost()) {                      // the graphics chip crashed. Usually it comes back by itself, otherwise take a new canvas
+    lostSince ||= ms; if (ms - lostSince > 2500) { lostSince = ms; newCanvas(); } return;
+  }
+  lostSince = 0;
+  for (const k in live) if (!Number.isFinite(live[k])) live[k] = Number.isFinite(S[k]) ? S[k] : (S[k] = DEFAULTS[k]);
+  if (!Number.isFinite(time + ride + angle + hue + pulse)) { time = ride = angle = hue = pulse = 0; }
   rotate(clamp(real, 0, 1));
 
   const gentle = calm.matches ? .35 : 1;        // respects the device's "reduce motion" setting
@@ -2290,7 +2316,7 @@ function frame(ms) {
 function tuneDetail(real) {
   if (S.quality !== 'auto' || moving || thumbQueue.length) { steady = 0; return; }
   frameTime += (real - frameTime) * .06;
-  if (++steady < 90) return;
+  if (++steady < (frameTime > .034 ? 30 : 90)) return;
   steady = 0;
   const deck = decks[0], d = details[deck.id] ??= { value: 1, before: 0, tries: 0 };
   if (d.tries > 5) return;
@@ -2313,7 +2339,7 @@ function goTo(id, quietly) {
   mark();
 }
 const ofKind = () => SCENES.filter(s => !broken.has(s.id));
-const pool = () => { const all = ofKind(), ticked = all.filter(s => S.pool.includes(s.id)); return (ticked.length ? ticked : all).map(s => s.id); };
+const pool = () => { const all = ofKind().length ? ofKind() : SCENES, ticked = all.filter(s => S.pool.includes(s.id)); return (ticked.length ? ticked : all).map(s => s.id); };
 function step(by) {
   const list = pool(), at = list.indexOf(S.scene);
   goTo(list[at < 0 ? 0 : (at + by + list.length) % list.length]);
@@ -2644,11 +2670,14 @@ function wake() {                       // show the controls, then hide them aga
 async function keepScreenOn() {         // so the beamer doesn't go dark halfway through a song
   try { awake = await navigator.wakeLock?.request('screen'); } catch {}
 }
+let dead = 0;
 /* Every few seconds: is the sound still running, and will the screen stay on? Devices sometimes pause either by themselves. */
 setInterval(() => {
   if (!stopSource || document.hidden) return;
   if (audio && audio.state !== 'running' && audio.state !== 'closed') audio.resume().catch(() => {});
   if (awake?.released) keepScreenOn();
+  dead = stopSource.mic && audio?.state === 'running' && samples.every(v => v === 0) ? dead + 1 : 0;      // a working microphone always hisses a little
+  if (dead === 3) micAgain(stopSource);
 }, 3000);
 function begin() {
   forget(); since = 0; lastBeat = 0;
@@ -2725,8 +2754,14 @@ canvas.onpointercancel = () => down = null;
 
 addEventListener('resize', resize);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && stopSource) { audio.resume(); keepScreenOn(); } });
-canvas.addEventListener('webglcontextlost', e => e.preventDefault());
-canvas.addEventListener('webglcontextrestored', setup);
+const watch = () => { canvas.addEventListener('webglcontextlost', e => e.preventDefault()); canvas.addEventListener('webglcontextrestored', setup); };
+watch();
+function newCanvas() {
+  const fresh = canvas.cloneNode(), { onpointerdown, onpointerup, onpointercancel } = canvas;
+  Object.assign(fresh, { onpointerdown, onpointerup, onpointercancel });
+  canvas.replaceWith(fresh); canvas = fresh; watch();
+  const last = gl; if (!setup()) gl = last;      // no luck yet: try again in a moment
+}
 
 try {
   if (!setup()) say('This browser can’t show the visuals because WebGL is switched off.');
